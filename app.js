@@ -1,0 +1,396 @@
+import config from './config.js';
+import { db, isDemo, init, refresh, save, remove, upload, dropFiles, photoUrl, canDelete, login, signup, join, logout } from './store.js';
+import { parseDate, fmtDate, parseLunar, upcoming, isDead, anniversary, plain, kinship, layout, CARD } from './lib.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const view = $('#view'), dlg = $('#dlg'), box = $('#lightbox');
+
+// ---------- html`` tự động escape mọi giá trị; chỉ kết quả của html`` mới được giữ nguyên ----------
+class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
+const esc = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(esc).join('') : v == null || v === false ? ''
+  : String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const html = (t, ...v) => new Raw(t.reduce((a, s, i) => a + esc(v[i - 1]) + s));
+const put = (el, h) => { el.innerHTML = esc(h); };
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  if (t.matches(':popover-open')) t.hidePopover();
+  t.showPopover(); // mở lại để nằm trên cả hộp thoại
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.hidePopover(), 4500);
+}
+const say = e => {
+  console.error(e);
+  const m = e?.message || '';
+  toast(/invalid login/i.test(m) ? 'Email hoặc mật khẩu chưa đúng.'
+    : /already registered/i.test(m) ? 'Email này đã có tài khoản, hãy đăng nhập.'
+    : /password should/i.test(m) ? 'Mật khẩu cần dài hơn.'
+    : /rate limit/i.test(m) ? 'Thử lại quá nhiều lần. Đợi ít phút rồi làm lại nhé.'
+    : /fetch|network|load failed/i.test(m) ? 'Mất kết nối mạng. Kiểm tra mạng rồi thử lại.' : m || 'Có lỗi, hãy thử lại.');
+};
+
+// ---------- Mảnh ghép ----------
+let k = kinship([]);
+const tone = g => `g${(g - 1) % 6 + 1}`;
+const initials = p => p.name.trim().split(/\s+/).slice(-1)[0].slice(0, 1).toUpperCase();
+const years = p => p.birth || isDead(p) ? `${p.birth?.slice(0, 4) || '?'}${isDead(p) ? ` – ${p.death?.slice(0, 4) || '?'}` : ''}` : '';
+const call = p => p.nickname || p.name;
+const avatar = (p, g = k.generation(p)) => html`<span class="ava ${tone(g)} ${isDead(p) && 'gone'}" aria-hidden="true">${
+  p.avatar && photoUrl(p.avatar) ? html`<img src="${photoUrl(p.avatar)}" alt="" loading="lazy">` : initials(p)}</span>`;
+const chip = p => html`<a class="chip" href="#/nguoi/${p.id}">${avatar(p)}<span><b>${p.name}</b><small>${years(p)}</small></span></a>`;
+const paras = s => (s || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).map(x => html`<p>${x}</p>`);
+const photosOf = m => db.photos.filter(p => p.memory_id === m.id);
+const newest = () => [...db.memories].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+// Bìa vẽ sẵn cho kỷ niệm chưa có ảnh; màu theo tên để mỗi chuyến một khác
+function scene(m) {
+  const n = [...m.title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const [sky, sun, a, b, c] = [
+    ['#8fd3ff', '#fff3b0', '#3fa7d6', '#1f7fb8', '#0d5c91'], ['#ffc2d9', '#fff', '#ef6a9f', '#c93277', '#7f1d52'],
+    ['#ffe08a', '#ff7a45', '#7cc576', '#3f9a5f', '#1d6b4a'], ['#c9c4ff', '#ffe9a8', '#8d83ec', '#5d50c9', '#372d8f'],
+  ][(n >> 9) % 4];
+  const w = (y, s) => { const h = (n >> s) % 40; return `M0 ${y + h / 2}Q80 ${y - 50 + h} 170 ${y + 8}T400 ${y - 14 + h / 3}V260H0Z`; };
+  return html`<svg class="scene" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="${sky}" d="M0 0h400v260H0z"/><circle cx="${90 + n % 220}" cy="78" r="34" fill="${sun}"/><path fill="${a}" d="${w(150, 3)}"/><path fill="${b}" d="${w(188, 7)}"/><path fill="${c}" d="${w(224, 11)}"/></svg>`;
+}
+const cover = m => { const p = photosOf(m)[0]; return p && photoUrl(p.path) ? html`<img src="${photoUrl(p.path)}" alt="" loading="lazy">` : scene(m); };
+const memCard = m => html`<a class="mem" href="#/ky-niem/${m.id}"><div class="pic">${cover(m)}${photosOf(m).length > 1 && html`<em>${photosOf(m).length} ảnh</em>`}</div>
+  <h3>${m.title}</h3><p>${[m.place, fmtDate(m.date)].filter(Boolean).join(', ')}</p></a>`;
+const when = n => n === 0 ? 'Hôm nay' : n === 1 ? 'Ngày mai' : `${n} ngày nữa`;
+const evText = e => e.kind === 'gio' ? `Giỗ ${call(e.p)}` : `${call(e.p)} tròn ${e.age} tuổi`;
+const evDate = e => `${e.date.toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric' })}${e.kind === 'gio' ? ` (${e.lunar} âm lịch)` : ''}`;
+
+// ---------- Trang ----------
+const pages = {
+  '': () => {
+    const ev = upcoming(db.people), [first, ...rest] = ev, mem = newest();
+    return html`
+    <section class="hero ${first?.kind}">
+      ${first ? html`<div><p class="count">${when(first.inDays)}</p><h1>${evText(first)}</h1><p>${evDate(first)}</p>
+        <a class="btn" href="#/nguoi/${first.p.id}">Xem trang của ${call(first.p)}</a></div><a class="face" href="#/nguoi/${first.p.id}" tabindex="-1" aria-hidden="true">${avatar(first.p)}</a>`
+      : html`<div><h1>${config.familyName}</h1><p>Thêm ngày sinh và ngày mất của mọi người để nơi này nhắc sinh nhật, ngày giỗ.</p>
+        <button class="btn" data-act="person">Thêm người thân</button></div>`}
+    </section>
+    ${rest.length > 0 && html`<section><h2>Sắp tới</h2><ol class="soon">${rest.slice(0, 6).map(e => html`<li><a href="#/nguoi/${e.p.id}">${avatar(e.p)}<span><b>${evText(e)}</b><small>${evDate(e)}</small></span><i>${when(e.inDays)}</i></a></li>`)}</ol></section>`}
+    <section><div class="head"><h2>Kỷ niệm gần đây</h2><button class="btn soft" data-act="memory">Thêm kỷ niệm</button></div>
+      ${mem.length ? html`<div class="mems lead">${mem.slice(0, 5).map(memCard)}</div>` : html`<p class="empty">Chưa có kỷ niệm nào. Bắt đầu từ chuyến đi gần nhất của cả nhà nhé.</p>`}</section>`;
+  },
+
+  'pha-he': id => {
+    const roots = k.roots();
+    if (!roots.length) return html`<p class="empty">Cây chưa có ai. Hãy thêm người lớn tuổi nhất mà bạn biết trước.</p><p class="center"><button class="btn" data-act="person">Thêm người thân</button></p>`;
+    const root = k.get(id) || roots[0], t = layout(root, k);
+    return html`<div class="tree" style="--w:${CARD.w}px;--h:${CARD.h}px">
+      <div class="branches"><label>Nhánh <select id="branch">${[...new Set([...roots, root])].map(r => html`<option value="${r.id}" ${r === root && 'selected'}>${call(r)}${k.spouses(r)[0] && ` và ${call(k.spouses(r)[0])}`}</option>`)}</select></label></div>
+      <div class="canvas"><div class="world" data-w="${t.width}" data-h="${t.height}" data-root="${t.cards[0].x + CARD.w / 2}">
+        <svg width="${t.width}" height="${t.height}" aria-hidden="true">${t.links.map(l => {
+          if (l.kind === 'mate') return html`<path class="mate" d="M${l.x1} ${l.y}H${l.x2}"/>`;
+          const y = l.y2 - 36, d = Math.sign(l.x2 - l.x1), r = Math.min(14, Math.abs(l.x2 - l.x1) / 2);
+          return html`<path class="${tone(l.gen)}" d="M${l.x1} ${l.y1}V${y - r}q0 ${r} ${d * r} ${r}H${l.x2 - d * r}q${d * r} 0 ${d * r} ${r}V${l.y2}"/>`;
+        })}</svg>
+        ${t.cards.map(c => html`<a class="card ${tone(c.gen)} ${c.inlaw && 'inlaw'}" style="left:${c.x}px;top:${c.y}px" href="#/nguoi/${c.p.id}" draggable="false">${avatar(c.p, c.gen)}<b>${c.p.name}</b><small>${years(c.p)}</small></a>`)}
+      </div></div>
+      <div class="zoom"><button data-zoom="1.3" aria-label="Phóng to">+</button><button data-zoom="0.77" aria-label="Thu nhỏ">−</button><button data-zoom="0" aria-label="Xem toàn bộ cây">⤢</button></div>
+      <button class="btn fab" data-act="person">Thêm người</button></div>`;
+  },
+
+  'moi-nguoi': () => {
+    const gens = Map.groupBy ? Map.groupBy(db.people, p => k.generation(p)) : db.people.reduce((m, p) => { const g = k.generation(p); return m.set(g, [...(m.get(g) || []), p]); }, new Map());
+    return html`<div class="head"><h1>Mọi người</h1><button class="btn" data-act="person">Thêm người</button></div>
+    <input id="q" type="search" placeholder="Tìm theo tên, quê, nghề. Không cần gõ dấu" aria-label="Tìm người">
+    ${[...gens].sort((a, b) => a[0] - b[0]).map(([g, ps]) => html`<section class="gen"><h2 class="${tone(g)}">Đời thứ ${g}</h2><div class="chips">${ps.sort((a, b) => (a.birth || '9').localeCompare(b.birth || '9')).map(p =>
+      html`<div data-s="${plain([p.name, p.nickname, p.hometown, p.job].join(' '))}">${chip(p)}</div>`)}</div></section>`)}
+    <p class="empty" id="none" ${db.people.length > 0 && 'hidden'}>${db.people.length ? 'Không tìm thấy ai.' : 'Chưa có ai ở đây. Hãy thêm người đầu tiên.'}</p>`;
+  },
+
+  nguoi: id => {
+    const p = k.get(id);
+    if (!p) return lost;
+    const facts = [['Ngày sinh', fmtDate(p.birth)], ['Ngày mất', fmtDate(p.death)], ['Ngày giỗ', isDead(p) && anniversary(p) && `${anniversary(p)} âm lịch`], ['Quê quán', p.hometown], ['Nghề nghiệp', p.job]].filter(f => f[1]);
+    const rel = [['Cha mẹ', k.parents(p)], ['Vợ chồng', k.spouses(p)], ['Con', k.children(p)], ['Anh chị em', k.siblings(p)]].filter(r => r[1].length);
+    const mem = newest().filter(m => m.people?.includes(p.id)), g = k.generation(p);
+    return html`<article>
+    <header class="who ${tone(g)}">${avatar(p, g)}<div><p>Đời thứ ${g}</p><h1>${p.name}</h1>${p.nickname && html`<p>Cả nhà gọi là ${p.nickname}</p>`}</div></header>
+    <div class="acts"><a class="btn soft" href="#/pha-he/${p.id}">Xem con cháu trên cây</a><button class="btn soft" data-act="person" data-id="${p.id}">Sửa thông tin</button><button class="btn soft" data-act="child" data-id="${p.id}">Thêm con</button>${canDelete(p) && html`<button class="btn soft danger" data-act="del-person" data-id="${p.id}">Xóa</button>`}</div>
+    <div class="cols"><div class="bio"><h2>Tiểu sử</h2>${p.bio ? paras(p.bio) : html`<p class="empty left">Chưa ai viết về ${call(p)}. Bạn nhớ điều gì thì kể ở đây nhé.</p><button class="btn" data-act="person" data-id="${p.id}">Viết tiểu sử</button>`}</div>
+    <aside>${facts.length > 0 && html`<dl>${facts.map(([a, b]) => html`<div><dt>${a}</dt><dd>${b}</dd></div>`)}</dl>`}
+      ${rel.map(([t, ps]) => html`<h2>${t}</h2><div class="chips">${ps.map(chip)}</div>`)}</aside></div>
+    ${mem.length > 0 && html`<section><h2>Kỷ niệm có ${call(p)}</h2><div class="mems">${mem.map(memCard)}</div></section>`}</article>`;
+  },
+
+  'ky-niem': id => {
+    if (!id) return html`<div class="head"><h1>Kỷ niệm</h1><button class="btn" data-act="memory">Thêm kỷ niệm</button></div>
+      ${db.memories.length ? [...newest().reduce((m, x) => { const y = x.date?.slice(0, 4) || 'Chưa rõ năm'; return m.set(y, [...(m.get(y) || []), x]); }, new Map())].map(([y, ms]) => html`<section class="year"><h2>${y}</h2><div class="mems">${ms.map(memCard)}</div></section>`)
+      : html`<p class="empty">Chưa có kỷ niệm nào. Bắt đầu từ chuyến đi gần nhất của cả nhà nhé.</p>`}`;
+    const m = db.memories.find(x => x.id === id);
+    if (!m) return lost;
+    const ps = photosOf(m), who = (m.people || []).map(k.get).filter(Boolean), by = db.members.find(x => x.user_id === m.created_by);
+    return html`<article>
+    <header class="trip"><div class="pic">${cover(m)}</div><div><h1>${m.title}</h1><p>${[m.place, fmtDate(m.date)].filter(Boolean).join(', ')}</p></div></header>
+    <div class="acts"><label class="btn">Thêm ảnh<input type="file" accept="image/*" multiple hidden data-add="${m.id}"></label><button class="btn soft" data-act="memory" data-id="${m.id}">Sửa</button>${canDelete(m) && html`<button class="btn soft danger" data-act="del-memory" data-id="${m.id}">Xóa</button>`}</div>
+    <div class="cols"><div class="bio">${paras(m.story)}${by && html`<p class="by">${by.name} kể</p>`}</div>${who.length > 0 && html`<aside><h2>Có mặt</h2><div class="chips">${who.map(chip)}</div></aside>`}</div>
+    ${ps.length > 0 && html`<div class="photos">${ps.map((p, i) => html`<button data-photo="${i}" data-mem="${m.id}" aria-label="Mở ảnh ${i + 1}"><img src="${photoUrl(p.path)}" alt="Ảnh ${i + 1}, ${m.title}" loading="lazy"></button>`)}</div>`}</article>`;
+  },
+};
+const lost = html`<p class="empty">Không tìm thấy trang này, có thể mục đã bị xóa.</p><p class="center"><a class="btn" href="#/">Về trang nhà</a></p>`;
+
+const ICON = {
+  '': 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', 'pha-he': 'M12 8v4M6 16v-4h12v4M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6z',
+  'moi-nguoi': 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-7 7-7s7 3 7 7M16 3.500a4 4 0 010 7M18 14.500c2.500 1 4 3.500 4 6.500', 'ky-niem': 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M16 9h.01',
+};
+const TABS = [['', 'Nhà'], ['pha-he', 'Phả hệ'], ['moi-nguoi', 'Mọi người'], ['ky-niem', 'Kỷ niệm']];
+
+function render() {
+  if (!db.me) return;
+  k = kinship(db.people);
+  const [page = '', id] = location.hash.replace(/^#\/?/, '').split('/'), tab = page === 'nguoi' ? 'moi-nguoi' : page;
+  put($('#bar'), html`<a class="brand" href="#/"><img src="icon.svg" alt="" width="34" height="34">${config.familyName}</a>
+    <nav aria-label="Chính">${TABS.map(([h, t]) => html`<a href="#/${h}" ${h === tab && html`aria-current="page"`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[h]}"/></svg>${t}</a>`)}</nav>
+    <button class="me" data-act="menu" aria-label="Tài khoản và sao lưu">${db.me.name.slice(0, 1).toUpperCase()}</button>`);
+  document.body.className = page === 'pha-he' ? 'full' : '';
+  put(view, html`${isDemo && page === '' && html`<p class="note">Bạn đang xem thử với một gia đình mẫu. Dữ liệu thêm vào chỉ nằm trên máy này; làm theo README để kết nối và dùng thật.</p>`}${Object.hasOwn(pages, page) ? pages[page](id) : lost}`);
+  if (page === 'pha-he') treeMotion();
+}
+addEventListener('hashchange', () => { dlg.close(); box.close(); render(); scrollTo(0, 0); view.focus({ preventScroll: true }); });
+
+// ---------- Kéo, chụm hai ngón, lăn chuột trên cây ----------
+function treeMotion() {
+  const cv = $('.canvas'), wd = $('.world');
+  if (!cv) return;
+  const W = +wd.dataset.w, H = +wd.dataset.h, pts = new Map();
+  let s, x, y, moved = false, start;
+  const draw = () => { wd.style.transform = `translate(${x}px,${y}px) scale(${s})`; };
+  const fit = min => {
+    const r = cv.getBoundingClientRect(), pad = 24;
+    s = Math.max(min, Math.min(1, (r.width - pad * 2) / W, (r.height - pad * 2 - 60) / H));
+    // Cây rộng hơn màn hình thì đặt người đầu nhánh vào giữa
+    x = W * s > r.width - pad ? r.width / 2 - (+wd.dataset.root + 75) * s : (r.width - W * s) / 2;
+    y = Math.max(76, (r.height - H * s) / 2);
+    draw();
+  };
+  const zoom = (f, cx, cy) => {
+    const n = Math.min(2.5, Math.max(0.12, s * f));
+    x = cx - (cx - x) * n / s; y = cy - (cy - y) * n / s; s = n;
+    draw();
+  };
+  const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const drop = e => pts.delete(e.pointerId);
+  cv.onpointerdown = e => { if (!pts.size) { moved = false; start = at(e); } pts.set(e.pointerId, at(e)); };
+  cv.onpointermove = e => {
+    if (!pts.has(e.pointerId)) return;
+    const old = [...pts.values()], prev = pts.get(e.pointerId), now = at(e);
+    if (!moved && old.length < 2 && Math.hypot(now[0] - start[0], now[1] - start[1]) < 7) return;
+    if (!moved) { moved = true; for (const id of pts.keys()) cv.setPointerCapture(id); }
+    pts.set(e.pointerId, now);
+    if (old.length === 1) { x += now[0] - prev[0]; y += now[1] - prev[1]; draw(); return; }
+    const cur = [...pts.values()], mid = p => [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], len = p => Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) || 1;
+    x += mid(cur)[0] - mid(old)[0]; y += mid(cur)[1] - mid(old)[1];
+    zoom(len(cur) / len(old), ...mid(cur));
+  };
+  cv.onpointerup = cv.onpointercancel = cv.onlostpointercapture = drop;
+  cv.onpointerleave = e => { if (!moved) drop(e); };
+  cv.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+  cv.ondragstart = e => e.preventDefault();
+  cv.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), ...at(e)); }, { passive: false });
+  // Dùng phím Tab tới thẻ nằm ngoài màn hình thì đưa thẻ vào giữa
+  cv.addEventListener('focusin', e => {
+    if (!e.target.matches(':focus-visible')) return;
+    const r = cv.getBoundingClientRect(), c = e.target;
+    cv.scrollTo(0, 0);
+    x = r.width / 2 - (c.offsetLeft + CARD.w / 2) * s; y = r.height / 2 - (c.offsetTop + CARD.h / 2) * s; draw();
+  });
+  for (const b of document.querySelectorAll('[data-zoom]')) b.onclick = () => +b.dataset.zoom ? zoom(+b.dataset.zoom, cv.clientWidth / 2, cv.clientHeight / 2) : fit(0);
+  $('#branch').onchange = e => { location.hash = `#/pha-he/${e.target.value}`; };
+  fit(0.62);
+}
+
+// ---------- Biểu mẫu ----------
+const field = (label, name, val, attrs = '', hint) => html`<label>${label}<input name="${name}" value="${val}" ${new Raw(attrs)}>${hint && html`<small>${hint}</small>`}</label>`;
+function form(title, body, onsave, button = 'Lưu') {
+  put(dlg, html`<form method="dialog"><header><h2>${title}</h2><button type="button" class="x" data-close aria-label="Đóng">×</button></header>${body}<footer><button type="button" class="btn soft" data-close>Hủy</button><button class="btn">${button}</button></footer></form>`);
+  $('form', dlg).onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, go = $('footer .btn:last-child', f);
+    if (go.disabled) return;
+    go.disabled = true; go.textContent = 'Đang lưu…';
+    try { await onsave(new FormData(f), f); dlg.close(); } catch (err) { say(err); }
+    go.disabled = false; go.textContent = button;
+  };
+  dlg.showModal();
+}
+const text = (d, n) => String(d.get(n) || '').trim();
+function dateOf(d, n, parse = parseDate) {
+  const v = parse(text(d, n));
+  if (v === null) throw new Error(parse === parseDate ? `Ngày “${text(d, n)}” chưa đúng. Nhập như 12/3/1950, 3/1950 hoặc 1950.` : `Ngày giỗ “${text(d, n)}” chưa đúng. Nhập ngày/tháng, ví dụ 15/7.`);
+  return v || null;
+}
+const opts = (list, cur, none = 'Chưa rõ') => html`<option value="">${none}</option>${[...list].sort((a, b) => a.name.localeCompare(b.name, 'vi')).map(p => html`<option value="${p.id}" ${p.id === cur && 'selected'}>${p.name}${years(p) && ` (${years(p)})`}</option>`)}`;
+
+function editPerson(p = {}, preset = {}) {
+  const v = { ...preset, ...p }, me = p.id && k.get(p.id);
+  const not = new Set(me ? [me, ...k.descendants(me)] : []); // không thể là con của chính con cháu mình
+  const others = db.people.filter(x => !not.has(x)), mates = db.people.filter(x => x.id !== p.id);
+  // Vợ/chồng chỉ lưu ở một phía; nếu đang lưu ở phía kia thì hiện ra cho biết
+  const inbound = me ? db.people.filter(x => x.spouse_id === me.id) : [];
+  form(p.id ? `Sửa thông tin ${p.name}` : 'Thêm người thân', html`
+    ${field('Họ và tên', 'name', v.name, 'required maxlength="120" autocomplete="off"')}
+    <div class="two">${field('Tên thường gọi', 'nickname', v.nickname, 'maxlength="60" placeholder="Bà Tư, Bống…"')}
+      <label>Giới tính<select name="gender"><option value="">Chưa rõ</option><option value="m" ${v.gender === 'm' && 'selected'}>Nam</option><option value="f" ${v.gender === 'f' && 'selected'}>Nữ</option></select></label></div>
+    <label>Ảnh chân dung<input type="file" name="photo" accept="image/*"></label>
+    ${field('Ngày sinh', 'birth', fmtDate(v.birth), 'placeholder="12/3/1950" autocomplete="off"', 'Chỉ nhớ năm thì nhập năm, ví dụ 1950.')}
+    <label class="check"><input type="checkbox" name="deceased" ${isDead(v) && 'checked'}>Đã mất</label>
+    <div class="two ifdead">${field('Ngày mất (dương lịch)', 'death', fmtDate(v.death), 'placeholder="24/8/2010" autocomplete="off"')}
+      ${field('Ngày giỗ (âm lịch)', 'death_lunar', v.death_lunar, 'placeholder="15/7" autocomplete="off"', 'Để trống thì tự tính từ ngày mất.')}</div>
+    <div class="two"><label>Cha<select name="father_id">${opts(others.filter(x => x.gender !== 'f'), v.father_id)}</select></label>
+      <label>Mẹ<select name="mother_id">${opts(others.filter(x => x.gender !== 'm'), v.mother_id)}</select></label></div>
+    <label>Vợ hoặc chồng<select name="spouse_id">${opts(mates, v.spouse_id, inbound.length ? `Đã ghép với ${inbound.map(x => x.name).join(', ')}` : 'Không có')}</select>${inbound.length > 0 && html`<small>Muốn bỏ ghép đôi, hãy sửa ở trang của ${inbound.map(x => x.name).join(', ')}.</small>`}</label>
+    <div class="two">${field('Quê quán', 'hometown', v.hometown, 'maxlength="200"')}${field('Nghề nghiệp', 'job', v.job, 'maxlength="200"')}</div>
+    <label>Tiểu sử<textarea name="bio" rows="7" maxlength="50000" placeholder="Tuổi thơ, công việc, món tủ, câu nói hay nhắc…">${v.bio}</textarea></label>`,
+  async d => {
+    const dead = d.has('deceased'), row = { deceased: dead, birth: dateOf(d, 'birth'), death: dead ? dateOf(d, 'death') : null, death_lunar: dead ? dateOf(d, 'death_lunar', parseLunar) : null };
+    for (const n of ['name', 'nickname', 'gender', 'father_id', 'mother_id', 'spouse_id', 'hometown', 'job', 'bio']) row[n] = text(d, n) || null;
+    if (!row.name) throw new Error('Hãy nhập họ và tên.');
+    if (p.id) row.id = p.id;
+    const file = d.get('photo');
+    if (file?.size) row.avatar = await upload(file, 600);
+    const saved = await save('people', row);
+    if (row.avatar && p.avatar) dropFiles([p.avatar]);
+    if (location.hash === `#/nguoi/${saved.id}`) render(); else location.hash = `#/nguoi/${saved.id}`;
+    toast(`Đã lưu ${saved.name}.`);
+  });
+}
+
+function editMemory(m = {}) {
+  const tagged = new Set(m.people);
+  form(m.id ? 'Sửa kỷ niệm' : 'Thêm kỷ niệm', html`
+    ${field('Tên kỷ niệm', 'title', m.title, 'required maxlength="200" placeholder="Đà Lạt mùa hoa dã quỳ" autocomplete="off"')}
+    <div class="two">${field('Thời gian', 'date', fmtDate(m.date), 'placeholder="14/6/2025" autocomplete="off"', 'Có thể chỉ nhập tháng/năm hoặc năm.')}${field('Địa điểm', 'place', m.place, 'maxlength="200"')}</div>
+    <label>Chuyện đã xảy ra<textarea name="story" rows="6" maxlength="50000">${m.story}</textarea></label>
+    ${!m.id && html`<label>Ảnh<input type="file" name="photos" accept="image/*" multiple></label>`}
+    <fieldset><legend>Ai có mặt?</legend><div class="tags">${[...db.people].sort((a, b) => (b.birth || '').localeCompare(a.birth || '')).map(p => html`<label><input type="checkbox" name="people" value="${p.id}" ${tagged.has(p.id) && 'checked'}><span>${call(p)}</span></label>`)}</div></fieldset>`,
+  async d => {
+    const row = { title: text(d, 'title'), date: dateOf(d, 'date'), place: text(d, 'place') || null, story: text(d, 'story') || null, people: d.getAll('people') };
+    if (!row.title) throw new Error('Hãy đặt tên cho kỷ niệm.');
+    if (m.id) row.id = m.id;
+    const saved = await save('memories', row);
+    // Kỷ niệm đã lưu; ảnh nào lỗi thì báo và thêm lại được ở trang kỷ niệm
+    const ok = await addPhotos(saved.id, d.getAll('photos').filter(f => f.size));
+    if (location.hash === `#/ky-niem/${saved.id}`) render(); else location.hash = `#/ky-niem/${saved.id}`;
+    if (ok) toast('Đã lưu kỷ niệm.');
+  });
+}
+async function addPhotos(memory_id, files) {
+  const bad = [];
+  for (const [i, f] of files.entries()) {
+    toast(`Đang tải ảnh ${i + 1}/${files.length}…`);
+    try { await save('photos', { memory_id, path: await upload(f) }); } catch (e) { console.error(e); bad.push(e.message); }
+  }
+  if (bad.length) toast(`${bad.length}/${files.length} ảnh chưa tải lên được. ${bad[0]}`);
+  return !bad.length;
+}
+const confirmDel = (what, note, go) => form(`Xóa ${what}?`, html`<p>${note} Việc này không hoàn tác được.</p>`, go, 'Xóa');
+
+function showPhoto(memId, i) {
+  const ps = db.photos.filter(p => p.memory_id === memId), n = ps.length, p = ps[(i + n) % n];
+  if (!p) return box.close();
+  i = (i + n) % n;
+  put(box, html`<img src="${photoUrl(p.path)}" alt="Ảnh ${i + 1} trên ${n}"><div class="lbar"><button data-go="-1" aria-label="Ảnh trước">‹</button><span>${i + 1} / ${n}</span><button data-go="1" aria-label="Ảnh sau">›</button>${canDelete(p) && html`<button data-rm>Xóa ảnh</button>`}<button data-x>Đóng</button></div>`);
+  const go = d => showPhoto(memId, i + d);
+  box.onclick = async e => {
+    const b = e.target.closest('button');
+    if (e.target === box || b?.matches('[data-x]')) box.close();
+    else if (b?.dataset.go) go(+b.dataset.go);
+    else if (b?.matches('[data-rm]') && confirm('Xóa ảnh này?')) try { await remove('photos', p.id); render(); showPhoto(memId, i); } catch (err) { say(err); }
+  };
+  box.onkeydown = e => { if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); };
+  let sx;
+  box.ontouchstart = e => { sx = e.touches.length === 1 ? e.touches[0].clientX : null; };
+  box.ontouchend = e => { const d = sx === null ? 0 : e.changedTouches[0].clientX - sx; if (Math.abs(d) > 50) go(d < 0 ? 1 : -1); };
+  if (!box.open) box.showModal();
+}
+
+const acts = {
+  person: id => editPerson(k.get(id)),
+  child: id => {
+    const p = k.get(id), s = k.spouses(p), f = p.gender === 'f';
+    editPerson({}, { [f ? 'mother_id' : 'father_id']: p.id, ...(s.length === 1 && { [f ? 'father_id' : 'mother_id']: s[0].id }) });
+  },
+  memory: id => editMemory(db.memories.find(m => m.id === id)),
+  'del-person': id => confirmDel(k.get(id).name, 'Tiểu sử và ảnh chân dung sẽ mất, con cái vẫn còn nhưng không nối với người này nữa.', async () => { await remove('people', id); location.hash = '#/moi-nguoi'; }),
+  'del-memory': id => confirmDel('kỷ niệm này', 'Câu chuyện và tất cả ảnh bên trong sẽ mất.', async () => { await remove('memories', id); location.hash = '#/ky-niem'; }),
+  menu: () => {
+    put(dlg, html`<div class="menu"><header><h2>${db.me.name}</h2><button class="x" data-close aria-label="Đóng">×</button></header>
+      ${db.code && html`<p>Mã gia đình để mời người thân:<br><code>${db.code}</code></p>`}
+      <button class="btn soft" data-act="backup">Tải bản sao lưu</button>${!isDemo && html`<button class="btn soft" data-act="logout">Đăng xuất</button>`}</div>`);
+    dlg.showModal();
+  },
+  // ponytail: sao lưu chữ và danh sách ảnh, không gồm file ảnh; tải ảnh hàng loạt thì dùng Supabase Storage
+  backup: () => {
+    const { people, memories, photos } = db, a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ people, memories, photos }, null, 2)], { type: 'application/json' }));
+    a.download = `gia-dinh-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  },
+  logout: async () => { await logout(); location.reload(); },
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act],[data-close],[data-photo]');
+  if (!b) return;
+  if ('close' in b.dataset) return dlg.close();
+  if (b.dataset.photo) return showPhoto(b.dataset.mem, +b.dataset.photo);
+  try { await acts[b.dataset.act](b.dataset.id); } catch (err) { say(err); }
+});
+document.addEventListener('change', async e => {
+  const id = e.target.dataset.add;
+  if (!id) return;
+  const files = [...e.target.files], ok = await addPhotos(id, files);
+  render();
+  if (ok) toast(`Đã thêm ${files.length} ảnh.`);
+});
+document.addEventListener('input', e => {
+  if (e.target.id !== 'q') return;
+  const q = plain(e.target.value).split(/\s+/);
+  let n = 0;
+  for (const c of document.querySelectorAll('[data-s]')) { c.hidden = !q.every(w => c.dataset.s.includes(w)); n += !c.hidden; }
+  for (const g of document.querySelectorAll('.gen')) g.hidden = !$('[data-s]:not([hidden])', g);
+  $('#none').hidden = n > 0;
+});
+
+// ---------- Cửa vào ----------
+function gate(mode) {
+  const isNew = mode === 'signup', isJoin = mode === 'join';
+  document.body.className = 'gate';
+  put(view, html`<form class="door"><img src="icon.svg" alt="" width="64" height="64"><h1>${config.familyName}</h1>
+    <p>${isJoin ? 'Nhập mã gia đình để vào nhà.' : isNew ? 'Tạo tài khoản bằng mã gia đình mà người thân gửi cho bạn.' : 'Đăng nhập để xem phả hệ và kỷ niệm của cả nhà.'}</p>
+    ${(isNew || isJoin) && html`${field('Tên của bạn', 'name', '', 'required maxlength="80" autocomplete="name"')}${field('Mã gia đình', 'code', '', 'required autocomplete="off" autocapitalize="none"')}`}
+    ${!isJoin && html`${field('Email', 'email', '', 'type="email" required autocomplete="email"')}${field('Mật khẩu', 'pw', '', `type="password" required minlength="8" autocomplete="${isNew ? 'new-password' : 'current-password'}"`)}`}
+    <button class="btn">${isJoin ? 'Vào nhà' : isNew ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
+    <button type="button" class="link">${isJoin ? 'Dùng tài khoản khác' : isNew ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Tạo mới'}</button></form>`);
+  $('.link').onclick = async () => { if (isJoin) await logout(); gate(isJoin || isNew ? 'login' : 'signup'); };
+  $('.door').onsubmit = async e => {
+    e.preventDefault();
+    const d = new FormData(e.target), b = $('.btn', e.target);
+    b.disabled = true;
+    let next = mode;
+    try {
+      if (isNew) { await signup(text(d, 'email'), d.get('pw')); next = 'join'; }
+      if (mode === 'login') await login(text(d, 'email'), d.get('pw'));
+      if (isNew || isJoin) await join(text(d, 'code'), text(d, 'name'));
+      await start();
+    } catch (err) { say(err); b.disabled = false; if (next !== mode) gate(next); }
+  };
+}
+async function start() {
+  const state = await init();
+  if (state === 'ready') render(); else gate(state);
+}
+document.title = config.familyName;
+start().catch(e => { say(e); put(view, html`<p class="empty">Chưa mở được dữ liệu. Kiểm tra mạng rồi tải lại trang.</p>`); });
+// Quay lại app sau hơn 5 phút thì lấy dữ liệu mới của người khác
+let seen = Date.now();
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { seen = Date.now(); return; }
+  if (isDemo || !db.me || Date.now() - seen < 3e5 || dlg.open || box.open) return;
+  try { await refresh(); if (!dlg.open && !box.open) render(); } catch (e) { say(e); }
+});

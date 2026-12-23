@@ -1,0 +1,9 @@
+{
+  "name": "Gia đình mình", "short_name": "Gia đình", "lang": "vi",
+  "start_url": "./", "display": "standalone",
+  "background_color": "#eef6ff", "theme_color": "#eef6ff",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
