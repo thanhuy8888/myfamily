@@ -49,7 +49,7 @@ function scene(m) {
   const [sky, sun, a, b, c] = [
     ['#8fd3ff', '#fff3b0', '#3fa7d6', '#1f7fb8', '#0d5c91'], ['#ffd9c2', '#fff', '#ff9b73', '#e06a3f', '#8f3a1f'],
     ['#ffe08a', '#ff7a45', '#7cc576', '#3f9a5f', '#1d6b4a'], ['#c9c4ff', '#ffe9a8', '#8d83ec', '#5d50c9', '#372d8f'],
-  ][(n >> 9) % 4];
+  ][m.palette ?? (n >> 9) % 4];
   const w = (y, s) => { const h = (n >> s) % 40; return `M0 ${y + h / 2}Q80 ${y - 50 + h} 170 ${y + 8}T400 ${y - 14 + h / 3}V260H0Z`; };
   return html`<svg class="scene" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="${sky}" d="M0 0h400v260H0z"/><circle cx="${90 + n % 220}" cy="78" r="34" fill="${sun}"/><path fill="${a}" d="${w(150, 3)}"/><path fill="${b}" d="${w(188, 7)}"/><path fill="${c}" d="${w(224, 11)}"/></svg>`;
 }
@@ -65,7 +65,7 @@ const evDate = e => `${e.date.toLocaleDateString('vi-VN', { weekday: 'long', day
 const banner = mem => {
   const own = photoUrl(db.settings.cover || ''), n = Math.min(mem.length, 8) + 1;
   return html`<section class="banner" aria-label="Ảnh bìa và kỷ niệm"><div class="slides" tabindex="0">
-    <div class="slide">${own ? html`<img src="${own}" alt="">` : scene({ title: config.familyName })}<div class="cap"><h1>${config.familyName}</h1></div></div>
+    <div class="slide">${own ? html`<img src="${own}" alt="">` : scene({ title: config.familyName, palette: 1 })}<div class="cap"><h1>${config.familyName}</h1></div></div>
     ${mem.slice(0, 8).map(m => html`<a class="slide" href="#/ky-niem/${m.id}">${cover(m)}<div class="cap"><h2>${m.title}</h2><p>${[m.place, fmtDate(m.date)].filter(Boolean).join(', ')}</p></div></a>`)}</div>
     ${db.me.is_admin && html`<button class="btn look" data-act="look">Đổi ảnh bìa, giao diện</button>`}
     ${n > 1 && html`<div class="ctl"><button data-slide="-1" aria-label="Ảnh trước">‹</button><button data-slide="0">Dừng</button><button data-slide="1" aria-label="Ảnh sau">›</button></div>`}</section>`;
@@ -178,7 +178,7 @@ function render() {
   dress();
   k = kinship(db.people);
   const [page = '', id] = location.hash.replace(/^#\/?/, '').split('/'), tab = page === 'nguoi' ? 'moi-nguoi' : page;
-  put($('#bar'), html`<a class="brand" href="#/"><img src="icon.svg" alt="" width="34" height="34">${config.familyName}</a>
+  put($('#bar'), html`<a class="brand" href="#/"><img src="icon.svg?v=2" alt="" width="34" height="34">${config.familyName}</a>
     <nav aria-label="Chính">${TABS.map(([h, t]) => html`<a href="#/${h}" ${h === tab && html`aria-current="page"`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[h]}"/></svg>${t}</a>`)}</nav>
     <button class="me" data-act="menu" aria-label="Tài khoản và sao lưu">${db.me.name.slice(0, 1).toUpperCase()}</button>`);
   document.body.className = page === 'pha-he' ? 'full' : '';
@@ -451,7 +451,7 @@ document.addEventListener('input', e => {
 // ---------- Cửa vào ----------
 function gate() {
   document.body.className = 'gate';
-  put(view, html`<form class="door"><img src="icon.svg" alt="" width="84" height="84"><h1>${config.familyName}</h1>
+  put(view, html`<form class="door"><img src="icon.svg?v=2" alt="" width="84" height="84"><h1>${config.familyName}</h1>
     ${field('Mật khẩu gia đình', 'pw', '', 'required autofocus autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"')}
     <p class="bad" role="alert"></p><button class="btn">Vào nhà</button><small>Chỉ cần nhập một lần trên máy này.</small></form>`);
   $('.door').onsubmit = async e => {
