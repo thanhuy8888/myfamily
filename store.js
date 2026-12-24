@@ -3,7 +3,7 @@ import config from './config.js';
 import { SAMPLE } from './sample.js';
 
 export const isDemo = !config.supabaseUrl;
-export const db = { people: [], memories: [], photos: [], members: [], settings: {}, me: null, code: '' };
+export const db = { people: [], memories: [], photos: [], settings: {}, me: null, codes: null };
 const sb = isDemo ? null : window.supabase.createClient(config.supabaseUrl, config.supabaseKey);
 const KEY = 'giadinh-demo', BUCKET = 'family';
 const urls = new Map();
@@ -15,7 +15,7 @@ const persist = () => {
   catch { throw new Error('Chế độ xem thử đã hết chỗ chứa ảnh. Hãy kết nối Supabase để lưu thật.'); }
 };
 
-// Trả về 'ready' | 'login' | 'join'
+// Trả về 'ready' | 'locked' (chưa nhập mật khẩu)
 export async function init() {
   if (isDemo) {
     Object.assign(db, structuredClone(SAMPLE), JSON.parse(localStorage.getItem(KEY) || '{}'));
@@ -23,12 +23,11 @@ export async function init() {
     return 'ready';
   }
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) return 'login';
-  db.members = ok(await sb.from('members').select('*'));
-  db.me = db.members.find(m => m.user_id === session.user.id);
-  if (!db.me) return 'join';
+  if (!session) return 'locked';
+  db.me = ok(await sb.from('members').select('*').eq('user_id', session.user.id).maybeSingle());
+  if (!db.me) return 'locked';
   await refresh();
-  if (db.me.is_admin) db.code = ok(await sb.from('family_code').select('code').single()).code;
+  if (db.me.is_admin) db.codes = ok(await sb.from('family_code').select('code, admin_code').single());
   return 'ready';
 }
 
@@ -54,12 +53,14 @@ async function sign(paths) {
 }
 export const photoUrl = path => isDemo ? path : urls.get(path) || '';
 
-export async function login(email, password) { ok(await sb.auth.signInWithPassword({ email, password })); }
-export async function signup(email, password) {
-  if (!ok(await sb.auth.signUp({ email, password })).session)
-    throw new Error('Đã tạo tài khoản. Hãy bấm link xác nhận trong email rồi đăng nhập.');
+// Mỗi máy là một tài khoản ẩn danh; mật khẩu gia đình mới là thứ mở cửa
+export async function enter(pass) {
+  if (!(await sb.auth.getSession()).data.session) ok(await sb.auth.signInAnonymously());
+  return ok(await sb.rpc('join_family', { pass })); // 'ok' | 'wrong' | 'locked'
 }
-export async function join(code, name) { ok(await sb.rpc('join_family', { code, name })); }
+export async function savePasswords(row) {
+  db.codes = ok(await sb.from('family_code').update(row).eq('only_row', true).select('code, admin_code').single());
+}
 export async function logout() { ok(await sb.auth.signOut({ scope: 'local' })); }
 
 export async function save(table, row) {

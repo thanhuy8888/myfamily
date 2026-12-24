@@ -14,11 +14,11 @@ Khi `config.js` còn trống, app chạy **chế độ xem thử** với một g
 ## Dùng thật (khoảng 15 phút, làm một lần)
 
 1. Tạo dự án tại [supabase.com](https://supabase.com), chọn vùng Singapore cho gần Việt Nam.
-2. Mở **SQL Editor**, dán toàn bộ [`supabase/schema.sql`](supabase/schema.sql), bấm **Run**. Chép lại **mã gia đình** hiện ở kết quả.
-3. Vào **Authentication → Sign In / Providers → Email**, tắt **Confirm email** (email gửi kèm của Supabase bị giới hạn, người nhà dễ không nhận được thư).
+2. Mở **SQL Editor**, dán toàn bộ [`supabase/schema.sql`](supabase/schema.sql), bấm **Run**. Chép lại **mật khẩu gia đình** và **mật khẩu quản trị** hiện ở kết quả.
+3. Vào **Authentication → Sign In / Providers**, bật **Allow new users to sign up** và **Allow anonymous sign-ins** (mỗi máy là một tài khoản ẩn danh, không cần email).
 4. Vào **Project Settings → API Keys**, chép Project URL và khóa **publishable/anon** vào `config.js`. Khóa này được phép công khai. **Không bao giờ** dùng khóa `secret`/`service_role`.
 5. Đưa lên [vercel.com](https://vercel.com): **Add New → Project**, chọn repo này, bấm **Deploy** (không cần chỉnh gì).
-6. Mở trang, bấm **Tạo tài khoản** với mã gia đình. **Người đầu tiên vào là quản trị viên**, nên bạn hãy vào trước rồi mới gửi link và mã cho mọi người.
+6. Mở trang, nhập **mật khẩu quản trị**. Bấm nút tròn góc phải → **Đổi mật khẩu** để đặt câu dễ nhớ, rồi gửi link và **mật khẩu gia đình** cho mọi người.
 
 Trên điện thoại: mở trang, chọn **Chia sẻ → Thêm vào màn hình chính** để dùng như một app.
 
@@ -30,9 +30,10 @@ Trên điện thoại: mở trang, chọn **Chia sẻ → Thêm vào màn hình 
 | Quản trị viên | có | mọi thứ |
 | Người ngoài | không | không |
 
-- Đổi mã gia đình (SQL Editor): `update family_code set code = 'mã mới viết thường';`
-- Thêm quản trị viên: `update members set is_admin = true where name = '...';`
-- Mời một người ra: xóa tài khoản trong **Authentication → Users**, rồi đổi mã. Quên mật khẩu cũng xóa tài khoản rồi đăng ký lại, bài đã viết vẫn còn.
+- Người thân chỉ nhập một mật khẩu, một lần trên mỗi máy. Đổi máy hoặc xóa dữ liệu trình duyệt thì nhập lại, và máy mới không tự xóa được mục đã thêm từ máy cũ (nhờ quản trị viên).
+- Đổi mật khẩu: nút tròn góc phải → **Đổi mật khẩu**. Quên cả hai: `select code, admin_code from family_code;` trong SQL Editor.
+- Mời mọi máy ra và bắt nhập lại: đổi mật khẩu, rồi chạy `delete from members;`. Bài đã viết vẫn còn.
+- Nhập sai quá 30 lần trong một giờ thì cửa tạm khóa với máy mới; máy đã vào rồi không ảnh hưởng.
 - **Đừng ghi thông tin thật của gia đình vào repo này**, vì repo đang công khai. Dữ liệu thật chỉ nằm trong Supabase.
 - Nút tròn góc phải có **Tải bản sao lưu** (phần chữ, không gồm file ảnh).
 

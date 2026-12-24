@@ -1,5 +1,5 @@
 import config from './config.js';
-import { db, isDemo, init, refresh, save, saveSettings, remove, upload, dropFiles, photoUrl, canDelete, login, signup, join, logout } from './store.js';
+import { db, isDemo, init, refresh, save, saveSettings, remove, upload, dropFiles, photoUrl, canDelete, enter, savePasswords, logout } from './store.js';
 import { parseDate, fmtDate, parseLunar, upcoming, isDead, anniversary, plain, kinship, layout, CARD } from './lib.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -23,9 +23,8 @@ function toast(msg) {
 const say = e => {
   console.error(e);
   const m = e?.message || '';
-  toast(/invalid login/i.test(m) ? 'Email hoặc mật khẩu chưa đúng.'
-    : /already registered/i.test(m) ? 'Email này đã có tài khoản, hãy đăng nhập.'
-    : /password should/i.test(m) ? 'Mật khẩu cần dài hơn.'
+  toast(/anonymous sign-ins are disabled/i.test(m) ? 'Chưa bật “Allow anonymous sign-ins” trong Supabase.'
+    : /family_code/i.test(m) ? 'Mỗi mật khẩu cần từ 8 ký tự và hai mật khẩu phải khác nhau.'
     : /rate limit/i.test(m) ? 'Thử lại quá nhiều lần. Đợi ít phút rồi làm lại nhé.'
     : /fetch|network|load failed/i.test(m) ? 'Mất kết nối mạng. Kiểm tra mạng rồi thử lại.' : m || 'Có lỗi, hãy thử lại.');
 };
@@ -46,9 +45,9 @@ const newest = () => { const t = m => m.date || m.created_at || ''; return [...d
 
 // Bìa vẽ sẵn cho kỷ niệm chưa có ảnh; màu theo tên để mỗi chuyến một khác
 function scene(m) {
-  const n = [...m.title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const n = [...m.title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) & 0x7fffffff, 7); // giữ số dương, vì >> bên dưới tính có dấu
   const [sky, sun, a, b, c] = [
-    ['#8fd3ff', '#fff3b0', '#3fa7d6', '#1f7fb8', '#0d5c91'], ['#ffc2d9', '#fff', '#ef6a9f', '#c93277', '#7f1d52'],
+    ['#8fd3ff', '#fff3b0', '#3fa7d6', '#1f7fb8', '#0d5c91'], ['#ffd9c2', '#fff', '#ff9b73', '#e06a3f', '#8f3a1f'],
     ['#ffe08a', '#ff7a45', '#7cc576', '#3f9a5f', '#1d6b4a'], ['#c9c4ff', '#ffe9a8', '#8d83ec', '#5d50c9', '#372d8f'],
   ][(n >> 9) % 4];
   const w = (y, s) => { const h = (n >> s) % 40; return `M0 ${y + h / 2}Q80 ${y - 50 + h} 170 ${y + 8}T400 ${y - 14 + h / 3}V260H0Z`; };
@@ -83,7 +82,7 @@ function bannerMotion() {
 }
 
 // ---------- Màu giao diện và ảnh nền ----------
-const THEMES = [['', 'Hoa giấy'], ['bien', 'Biển'], ['la', 'Vườn'], ['tet', 'Tết']];
+const THEMES = [['', 'Cam đào'], ['bien', 'Biển'], ['la', 'Vườn'], ['tet', 'Tết']];
 function dress() {
   const r = document.documentElement, bg = photoUrl(db.settings.background || '');
   r.dataset.theme = db.settings.theme || '';
@@ -157,11 +156,11 @@ const pages = {
       : html`<p class="empty">Chưa có kỷ niệm nào. Bắt đầu từ chuyến đi gần nhất của cả nhà nhé.</p>`}`;
     const m = db.memories.find(x => x.id === id);
     if (!m) return lost;
-    const ps = photosOf(m), who = (m.people || []).map(k.get).filter(Boolean), by = db.members.find(x => x.user_id === m.created_by);
+    const ps = photosOf(m), who = (m.people || []).map(k.get).filter(Boolean);
     return html`<article>
     <header class="trip"><div class="pic">${cover(m)}</div><div><h1>${m.title}</h1><p>${[m.place, fmtDate(m.date)].filter(Boolean).join(', ')}</p></div></header>
     <div class="acts"><label class="btn">Thêm ảnh<input type="file" accept="image/*" multiple hidden data-add="${m.id}"></label><button class="btn soft" data-act="memory" data-id="${m.id}">Sửa</button>${canDelete(m) && html`<button class="btn soft danger" data-act="del-memory" data-id="${m.id}">Xóa</button>`}</div>
-    <div class="cols"><div class="bio">${paras(m.story)}${by && html`<p class="by">${by.name} kể</p>`}</div>${who.length > 0 && html`<aside><h2>Có mặt</h2><div class="chips">${who.map(chip)}</div></aside>`}</div>
+    <div class="cols"><div class="bio">${paras(m.story)}</div>${who.length > 0 && html`<aside><h2>Có mặt</h2><div class="chips">${who.map(chip)}</div></aside>`}</div>
     ${ps.length > 0 && html`<div class="photos">${ps.map((p, i) => html`<button data-photo="${i}" data-mem="${m.id}" aria-label="Mở ảnh ${i + 1}"><img src="${photoUrl(p.path)}" alt="Ảnh ${i + 1}, ${m.title}" loading="lazy"></button>`)}</div>`}</article>`;
   },
 };
@@ -397,13 +396,17 @@ const acts = {
     editPerson({}, { [f ? 'mother_id' : 'father_id']: p.id, ...(s.length === 1 && { [f ? 'father_id' : 'mother_id']: s[0].id }) });
   },
   look: editLook,
+  codes: () => form('Đổi mật khẩu', html`
+    ${field('Mật khẩu gia đình', 'code', db.codes.code, 'required minlength="8" maxlength="80" autocomplete="off" autocapitalize="none"', 'Cả nhà dùng chung. Chọn câu dễ nhớ như “hoa giấy trước cổng”; gõ hoa thường hay cách trống đều được.')}
+    ${field('Mật khẩu quản trị', 'admin_code', db.codes.admin_code, 'required minlength="8" maxlength="80" autocomplete="off" autocapitalize="none"', 'Chỉ mình bạn giữ. Nhập vào cùng ô đó để có quyền quản trị trên máy mới.')}
+    <p>Những máy đã vào rồi thì vẫn vào bình thường.</p>`, async d => { await savePasswords({ code: text(d, 'code'), admin_code: text(d, 'admin_code') }); toast('Đã đổi mật khẩu.'); }),
   memory: id => editMemory(db.memories.find(m => m.id === id)),
   'del-person': id => confirmDel(k.get(id).name, 'Tiểu sử và ảnh chân dung sẽ mất, con cái vẫn còn nhưng không nối với người này nữa.', async () => { await remove('people', id); location.hash = '#/moi-nguoi'; }),
   'del-memory': id => confirmDel('kỷ niệm này', 'Câu chuyện và tất cả ảnh bên trong sẽ mất.', async () => { await remove('memories', id); location.hash = '#/ky-niem'; }),
   menu: () => {
     put(dlg, html`<div class="menu"><header><h2>${db.me.name}</h2><button class="x" data-close aria-label="Đóng">×</button></header>
-      ${db.code && html`<p>Mã gia đình để mời người thân:<br><code>${db.code}</code></p>`}
-      ${db.me.is_admin && html`<button class="btn soft" data-act="look">Đổi ảnh bìa, giao diện</button>`}<button class="btn soft" data-act="backup">Tải bản sao lưu</button>${!isDemo && html`<button class="btn soft" data-act="logout">Đăng xuất</button>`}</div>`);
+      ${db.codes && html`<p>Mật khẩu gia đình, gửi cho người thân:<br><code>${db.codes.code}</code></p><button class="btn soft" data-act="codes">Đổi mật khẩu</button>`}
+      ${db.me.is_admin && html`<button class="btn soft" data-act="look">Đổi ảnh bìa, giao diện</button>`}<button class="btn soft" data-act="backup">Tải bản sao lưu</button>${!isDemo && html`<button class="btn soft" data-act="logout">Thoát trên máy này</button>`}</div>`);
     dlg.showModal();
   },
   // ponytail: sao lưu chữ và danh sách ảnh, không gồm file ảnh; tải ảnh hàng loạt thì dùng Supabase Storage
@@ -446,32 +449,25 @@ document.addEventListener('input', e => {
 });
 
 // ---------- Cửa vào ----------
-function gate(mode) {
-  const isNew = mode === 'signup', isJoin = mode === 'join';
+function gate() {
   document.body.className = 'gate';
-  put(view, html`<form class="door"><img src="icon.svg" alt="" width="64" height="64"><h1>${config.familyName}</h1>
-    <p>${isJoin ? 'Nhập mã gia đình để vào nhà.' : isNew ? 'Tạo tài khoản bằng mã gia đình mà người thân gửi cho bạn.' : 'Đăng nhập để xem phả hệ và kỷ niệm của cả nhà.'}</p>
-    ${(isNew || isJoin) && html`${field('Tên của bạn', 'name', '', 'required maxlength="80" autocomplete="name"')}${field('Mã gia đình', 'code', '', 'required autocomplete="off" autocapitalize="none"')}`}
-    ${!isJoin && html`${field('Email', 'email', '', 'type="email" required autocomplete="email"')}${field('Mật khẩu', 'pw', '', `type="password" required minlength="8" autocomplete="${isNew ? 'new-password' : 'current-password'}"`)}`}
-    <button class="btn">${isJoin ? 'Vào nhà' : isNew ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
-    <button type="button" class="link">${isJoin ? 'Dùng tài khoản khác' : isNew ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Tạo mới'}</button></form>`);
-  $('.link').onclick = async () => { if (isJoin) await logout(); gate(isJoin || isNew ? 'login' : 'signup'); };
+  put(view, html`<form class="door"><img src="icon.svg" alt="" width="84" height="84"><h1>${config.familyName}</h1>
+    ${field('Mật khẩu gia đình', 'pw', '', 'required autofocus autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"')}
+    <p class="bad" role="alert"></p><button class="btn">Vào nhà</button><small>Chỉ cần nhập một lần trên máy này.</small></form>`);
   $('.door').onsubmit = async e => {
     e.preventDefault();
-    const d = new FormData(e.target), b = $('.btn', e.target);
-    b.disabled = true;
-    let next = mode;
+    const b = $('.btn', e.target), bad = $('.bad');
+    b.disabled = true; bad.textContent = '';
     try {
-      if (isNew) { await signup(text(d, 'email'), d.get('pw')); next = 'join'; }
-      if (mode === 'login') await login(text(d, 'email'), d.get('pw'));
-      if (isNew || isJoin) await join(text(d, 'code'), text(d, 'name'));
-      await start();
-    } catch (err) { say(err); b.disabled = false; if (next !== mode) gate(next); }
+      const r = await enter(text(new FormData(e.target), 'pw'));
+      if (r === 'ok') return await start();
+      bad.textContent = r === 'locked' ? 'Đã nhập sai quá nhiều lần. Một tiếng nữa hãy thử lại nhé.' : 'Mật khẩu chưa đúng. Bạn xem lại rồi nhập lần nữa nhé.';
+    } catch (err) { say(err); } finally { b.disabled = false; }
   };
 }
 async function start() {
   const state = await init();
-  if (state === 'ready') render(); else gate(state);
+  if (state === 'ready') render(); else gate();
 }
 document.title = config.familyName;
 start().catch(e => { say(e); put(view, html`<p class="empty">Chưa mở được dữ liệu. Kiểm tra mạng rồi tải lại trang.</p>`); });
