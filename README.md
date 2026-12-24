@@ -5,6 +5,8 @@ Web app phả hệ, tiểu sử và kỷ niệm cho cả nhà. Dùng được tr
 - **Phả hệ**: kéo, chụm hai ngón để phóng to, chuyển nhánh nội/ngoại, mỗi đời một màu
 - **Mọi người**: tiểu sử, quan hệ, tìm kiếm không cần gõ dấu
 - **Kỷ niệm**: chuyến đi, câu chuyện, ảnh, ai có mặt
+- **Giao diện riêng**: quản trị viên đổi ảnh bìa, ảnh nền và màu cho cả nhà; ảnh kỷ niệm tự chạy trên khung bìa
+- **Nạp ảnh nhanh**: chọn hoặc kéo thả cả loạt ảnh ngay ở trang nhà, rồi xếp vào kỷ niệm mới hoặc có sẵn
 - **Nhắc ngày**: sinh nhật và ngày giỗ theo âm lịch Việt Nam
 
 Khi `config.js` còn trống, app chạy **chế độ xem thử** với một gia đình hư cấu, dữ liệu chỉ nằm trên máy đang mở.

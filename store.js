@@ -3,15 +3,15 @@ import config from './config.js';
 import { SAMPLE } from './sample.js';
 
 export const isDemo = !config.supabaseUrl;
-export const db = { people: [], memories: [], photos: [], members: [], me: null, code: '' };
+export const db = { people: [], memories: [], photos: [], members: [], settings: {}, me: null, code: '' };
 const sb = isDemo ? null : window.supabase.createClient(config.supabaseUrl, config.supabaseKey);
 const KEY = 'giadinh-demo', BUCKET = 'family';
 const urls = new Map();
 
 const ok = ({ data, error }) => { if (error) throw error; return data; };
 const persist = () => {
-  const { people, memories, photos } = db;
-  try { localStorage.setItem(KEY, JSON.stringify({ people, memories, photos })); }
+  const { people, memories, photos, settings } = db;
+  try { localStorage.setItem(KEY, JSON.stringify({ people, memories, photos, settings })); }
   catch { throw new Error('Chế độ xem thử đã hết chỗ chứa ảnh. Hãy kết nối Supabase để lưu thật.'); }
 };
 
@@ -43,7 +43,8 @@ async function all(table) { // API trả tối đa 1000 dòng mỗi lần
 export async function refresh() {
   if (isDemo) return;
   [db.people, db.memories, db.photos] = await Promise.all(['people', 'memories', 'photos'].map(all));
-  await sign([...db.people.map(p => p.avatar), ...db.photos.map(p => p.path)].filter(Boolean));
+  db.settings = ok(await sb.from('settings').select('*').single());
+  await sign([db.settings.cover, db.settings.background, ...db.people.map(p => p.avatar), ...db.photos.map(p => p.path)].filter(Boolean));
 }
 // ponytail: ký link toàn bộ ảnh khi mở app; vài nghìn ảnh vẫn ổn, nhiều hơn thì ký theo từng trang
 async function sign(paths) {
@@ -65,7 +66,7 @@ export async function save(table, row) {
   const { id, ...fields } = row;
   let saved;
   if (isDemo) {
-    saved = id ? { ...db[table].find(r => r.id === id), ...fields } : { id: crypto.randomUUID(), created_by: 'demo', ...fields };
+    saved = id ? { ...db[table].find(r => r.id === id), ...fields } : { id: crypto.randomUUID(), created_by: 'demo', created_at: new Date().toISOString(), ...fields };
   } else {
     const q = id ? sb.from(table).update(fields).eq('id', id) : sb.from(table).insert(fields);
     saved = ok(await q.select().single());
@@ -74,6 +75,13 @@ export async function save(table, row) {
   db[table] = id ? before.map(r => r.id === id ? saved : r) : [...before, saved];
   if (isDemo) try { persist(); } catch (e) { db[table] = before; throw e; }
   return saved;
+}
+
+export async function saveSettings(fields) {
+  const before = db.settings;
+  db.settings = isDemo ? { ...before, ...fields }
+    : ok(await sb.from('settings').update(fields).eq('only_row', true).select().single());
+  if (isDemo) try { persist(); } catch (e) { db.settings = before; throw e; }
 }
 
 export const canDelete = row => db.me.is_admin || row.created_by === db.me.user_id;

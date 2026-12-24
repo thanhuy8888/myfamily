@@ -1,5 +1,5 @@
 import config from './config.js';
-import { db, isDemo, init, refresh, save, remove, upload, dropFiles, photoUrl, canDelete, login, signup, join, logout } from './store.js';
+import { db, isDemo, init, refresh, save, saveSettings, remove, upload, dropFiles, photoUrl, canDelete, login, signup, join, logout } from './store.js';
 import { parseDate, fmtDate, parseLunar, upcoming, isDead, anniversary, plain, kinship, layout, CARD } from './lib.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -41,7 +41,8 @@ const avatar = (p, g = k.generation(p)) => html`<span class="ava ${tone(g)} ${is
 const chip = p => html`<a class="chip" href="#/nguoi/${p.id}">${avatar(p)}<span><b>${p.name}</b><small>${years(p)}</small></span></a>`;
 const paras = s => (s || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).map(x => html`<p>${x}</p>`);
 const photosOf = m => db.photos.filter(p => p.memory_id === m.id);
-const newest = () => [...db.memories].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+// Kỷ niệm chưa ghi ngày thì tính theo lúc đăng, để vừa thêm là thấy ngay
+const newest = () => { const t = m => m.date || m.created_at || ''; return [...db.memories].sort((a, b) => t(b).localeCompare(t(a))); };
 
 // Bìa vẽ sẵn cho kỷ niệm chưa có ảnh; màu theo tên để mỗi chuyến một khác
 function scene(m) {
@@ -53,24 +54,56 @@ function scene(m) {
   const w = (y, s) => { const h = (n >> s) % 40; return `M0 ${y + h / 2}Q80 ${y - 50 + h} 170 ${y + 8}T400 ${y - 14 + h / 3}V260H0Z`; };
   return html`<svg class="scene" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="${sky}" d="M0 0h400v260H0z"/><circle cx="${90 + n % 220}" cy="78" r="34" fill="${sun}"/><path fill="${a}" d="${w(150, 3)}"/><path fill="${b}" d="${w(188, 7)}"/><path fill="${c}" d="${w(224, 11)}"/></svg>`;
 }
-const cover = m => { const p = photosOf(m)[0]; return p && photoUrl(p.path) ? html`<img src="${photoUrl(p.path)}" alt="" loading="lazy">` : scene(m); };
+const coverOf = m => { const ps = photosOf(m); return ps.find(p => p.path === m.cover) || ps[0]; };
+const cover = m => { const p = coverOf(m); return p && photoUrl(p.path) ? html`<img src="${photoUrl(p.path)}" alt="" loading="lazy">` : scene(m); };
 const memCard = m => html`<a class="mem" href="#/ky-niem/${m.id}"><div class="pic">${cover(m)}${photosOf(m).length > 1 && html`<em>${photosOf(m).length} ảnh</em>`}</div>
   <h3>${m.title}</h3><p>${[m.place, fmtDate(m.date)].filter(Boolean).join(', ')}</p></a>`;
 const when = n => n === 0 ? 'Hôm nay' : n === 1 ? 'Ngày mai' : `${n} ngày nữa`;
 const evText = e => e.kind === 'gio' ? `Giỗ ${call(e.p)}` : `${call(e.p)} tròn ${e.age} tuổi`;
 const evDate = e => `${e.date.toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric' })}${e.kind === 'gio' ? ` (${e.lunar} âm lịch)` : ''}`;
 
+// ---------- Khung bìa: ảnh bìa của nhà, rồi tới các kỷ niệm mới nhất ----------
+const banner = mem => {
+  const own = photoUrl(db.settings.cover || ''), n = Math.min(mem.length, 8) + 1;
+  return html`<section class="banner" aria-label="Ảnh bìa và kỷ niệm"><div class="slides" tabindex="0">
+    <div class="slide">${own ? html`<img src="${own}" alt="">` : scene({ title: config.familyName })}<div class="cap"><h1>${config.familyName}</h1></div></div>
+    ${mem.slice(0, 8).map(m => html`<a class="slide" href="#/ky-niem/${m.id}">${cover(m)}<div class="cap"><h2>${m.title}</h2><p>${[m.place, fmtDate(m.date)].filter(Boolean).join(', ')}</p></div></a>`)}</div>
+    ${db.me.is_admin && html`<button class="btn look" data-act="look">Đổi ảnh bìa, giao diện</button>`}
+    ${n > 1 && html`<div class="ctl"><button data-slide="-1" aria-label="Ảnh trước">‹</button><button data-slide="0">Dừng</button><button data-slide="1" aria-label="Ảnh sau">›</button></div>`}</section>`;
+};
+let timer;
+function bannerMotion() {
+  const el = $('.slides'), stop = $('[data-slide="0"]');
+  if (!el || !stop) return;
+  const go = d => { const n = el.children.length, i = Math.round(el.scrollLeft / el.clientWidth); el.scrollTo({ left: (i + d + n) % n * el.clientWidth }); };
+  const run = on => { clearInterval(timer); timer = on ? setInterval(() => { if (!document.hidden && !dlg.open) go(1); }, 5000) : null; stop.textContent = on ? 'Dừng' : 'Chạy'; };
+  for (const b of document.querySelectorAll('[data-slide]')) b.onclick = () => { if (+b.dataset.slide) { go(+b.dataset.slide); run(false); } else run(!timer); };
+  el.onpointerdown = el.onfocus = () => run(false); // người xem tự lướt thì thôi tự chạy
+  run(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+// ---------- Màu giao diện và ảnh nền ----------
+const THEMES = [['', 'Hoa giấy'], ['bien', 'Biển'], ['la', 'Vườn'], ['tet', 'Tết']];
+function dress() {
+  const r = document.documentElement, bg = photoUrl(db.settings.background || '');
+  r.dataset.theme = db.settings.theme || '';
+  r.classList.toggle('photo', !!bg);
+  r.style.setProperty('--photo', bg ? `url("${bg.replace(/["\\\n]/g, encodeURIComponent)}")` : 'none');
+  $('meta[name=theme-color]').content = getComputedStyle(r).getPropertyValue('--bg').trim();
+}
+
 // ---------- Trang ----------
 const pages = {
   '': () => {
     const ev = upcoming(db.people), [first, ...rest] = ev, mem = newest();
-    return html`
+    return html`${banner(mem)}
     <section class="hero ${first?.kind}">
-      ${first ? html`<div><p class="count">${when(first.inDays)}</p><h1>${evText(first)}</h1><p>${evDate(first)}</p>
+      ${first ? html`<div><p class="count">${when(first.inDays)}</p><h2>${evText(first)}</h2><p>${evDate(first)}</p>
         <a class="btn" href="#/nguoi/${first.p.id}">Xem trang của ${call(first.p)}</a></div><a class="face" href="#/nguoi/${first.p.id}" tabindex="-1" aria-hidden="true">${avatar(first.p)}</a>`
-      : html`<div><h1>${config.familyName}</h1><p>Thêm ngày sinh và ngày mất của mọi người để nơi này nhắc sinh nhật, ngày giỗ.</p>
+      : html`<div><h2>Chưa có ngày nào để nhắc</h2><p>Thêm ngày sinh và ngày mất của mọi người để nơi này nhắc sinh nhật, ngày giỗ.</p>
         <button class="btn" data-act="person">Thêm người thân</button></div>`}
     </section>
+    <label class="drop"><input type="file" accept="image/*" multiple data-drop><b>Nạp ảnh lên đây</b><span>Chọn ảnh từ máy<i> hoặc kéo thả vào ô này</i>, rồi xếp vào một kỷ niệm.</span></label>
     ${rest.length > 0 && html`<section><h2>Sắp tới</h2><ol class="soon">${rest.slice(0, 6).map(e => html`<li><a href="#/nguoi/${e.p.id}">${avatar(e.p)}<span><b>${evText(e)}</b><small>${evDate(e)}</small></span><i>${when(e.inDays)}</i></a></li>`)}</ol></section>`}
     <section><div class="head"><h2>Kỷ niệm gần đây</h2><button class="btn soft" data-act="memory">Thêm kỷ niệm</button></div>
       ${mem.length ? html`<div class="mems lead">${mem.slice(0, 5).map(memCard)}</div>` : html`<p class="empty">Chưa có kỷ niệm nào. Bắt đầu từ chuyến đi gần nhất của cả nhà nhé.</p>`}</section>`;
@@ -142,6 +175,8 @@ const TABS = [['', 'Nhà'], ['pha-he', 'Phả hệ'], ['moi-nguoi', 'Mọi ngư�
 
 function render() {
   if (!db.me) return;
+  clearInterval(timer);
+  dress();
   k = kinship(db.people);
   const [page = '', id] = location.hash.replace(/^#\/?/, '').split('/'), tab = page === 'nguoi' ? 'moi-nguoi' : page;
   put($('#bar'), html`<a class="brand" href="#/"><img src="icon.svg" alt="" width="34" height="34">${config.familyName}</a>
@@ -150,6 +185,7 @@ function render() {
   document.body.className = page === 'pha-he' ? 'full' : '';
   put(view, html`${isDemo && page === '' && html`<p class="note">Bạn đang xem thử với một gia đình mẫu. Dữ liệu thêm vào chỉ nằm trên máy này; làm theo README để kết nối và dùng thật.</p>`}${Object.hasOwn(pages, page) ? pages[page](id) : lost}`);
   if (page === 'pha-he') treeMotion();
+  if (page === '') bannerMotion();
 }
 addEventListener('hashchange', () => { dlg.close(); box.close(); render(); scrollTo(0, 0); view.focus({ preventScroll: true }); });
 
@@ -216,7 +252,7 @@ function form(title, body, onsave, button = 'Lưu') {
     try { await onsave(new FormData(f), f); dlg.close(); } catch (err) { say(err); }
     go.disabled = false; go.textContent = button;
   };
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
 }
 const text = (d, n) => String(d.get(n) || '').trim();
 function dateOf(d, n, parse = parseDate) {
@@ -279,6 +315,50 @@ function editMemory(m = {}) {
     if (ok) toast('Đã lưu kỷ niệm.');
   });
 }
+// Ô nạp ảnh ở trang nhà: xếp cả loạt vào kỷ niệm mới hoặc kỷ niệm có sẵn
+function sortPhotos(files) {
+  files = [...files].filter(f => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
+  if (!files.length) return toast('Hãy chọn tệp ảnh.');
+  const urls = files.slice(0, 12).map(f => URL.createObjectURL(f));
+  form(`Nạp ${files.length} ảnh`, html`
+    <div class="thumbs">${urls.map(u => html`<img src="${u}" alt="">`)}${files.length > 12 && html`<span>+${files.length - 12}</span>`}</div>
+    <label>Xếp vào<select name="into"><option value="">Kỷ niệm mới</option>${newest().map(m => html`<option value="${m.id}">${m.title}${m.date && ` (${fmtDate(m.date)})`}</option>`)}</select></label>
+    <fieldset class="fresh">${field('Tên kỷ niệm', 'title', '', 'required maxlength="200" autocomplete="off"')}
+      <div class="two">${field('Thời gian', 'date', '', 'placeholder="14/6/2025" autocomplete="off"', 'Có thể chỉ nhập tháng/năm hoặc năm.')}${field('Địa điểm', 'place', '', 'maxlength="200"')}</div></fieldset>`,
+  async d => {
+    let id = d.get('into');
+    if (!id) {
+      const row = { title: text(d, 'title'), date: dateOf(d, 'date'), place: text(d, 'place') || null };
+      if (!row.title) throw new Error('Hãy đặt tên cho kỷ niệm.');
+      id = (await save('memories', row)).id;
+    }
+    const ok = await addPhotos(id, files);
+    location.hash = `#/ky-niem/${id}`;
+    if (ok) toast(`Đã nạp ${files.length} ảnh.`);
+  }, 'Nạp ảnh');
+  $('[name=into]', dlg).onchange = e => { const f = $('.fresh', dlg); f.disabled = f.hidden = !!e.target.value; };
+  dlg.addEventListener('close', () => urls.forEach(u => URL.revokeObjectURL(u)), { once: true });
+}
+
+function editLook() {
+  const s = db.settings, pick = (label, name, hint) => html`<div><label>${label}<input type="file" name="${name}" accept="image/*"><small>${hint}</small></label>
+    ${s[name] && html`<label class="check"><input type="checkbox" name="no-${name}">Bỏ ảnh đang dùng</label>`}</div>`;
+  form('Ảnh bìa và giao diện', html`
+    <fieldset><legend>Màu giao diện</legend><div class="tags">${THEMES.map(([v, t]) => html`<label><input type="radio" name="theme" value="${v}" ${v === (s.theme || '') && 'checked'}><span class="sw" data-theme="${v}">${t}</span></label>`)}</div></fieldset>
+    ${pick('Ảnh bìa', 'cover', 'Hiện lớn ở đầu trang nhà. Ảnh ngang là đẹp nhất.')}
+    ${pick('Ảnh nền', 'background', 'Nằm phía sau mọi trang.')}`,
+  async d => {
+    const row = { theme: d.get('theme') || '' }, old = [];
+    for (const n of ['cover', 'background']) {
+      if (d.get(n)?.size) row[n] = await upload(d.get(n)); else if (d.has(`no-${n}`)) row[n] = null; else continue;
+      if (s[n]) old.push(s[n]);
+    }
+    await saveSettings(row);
+    dropFiles(old);
+    render();
+    toast('Đã đổi giao diện cho cả nhà.');
+  });
+}
 async function addPhotos(memory_id, files) {
   const bad = [];
   for (const [i, f] of files.entries()) {
@@ -294,12 +374,13 @@ function showPhoto(memId, i) {
   const ps = db.photos.filter(p => p.memory_id === memId), n = ps.length, p = ps[(i + n) % n];
   if (!p) return box.close();
   i = (i + n) % n;
-  put(box, html`<img src="${photoUrl(p.path)}" alt="Ảnh ${i + 1} trên ${n}"><div class="lbar"><button data-go="-1" aria-label="Ảnh trước">‹</button><span>${i + 1} / ${n}</span><button data-go="1" aria-label="Ảnh sau">›</button>${canDelete(p) && html`<button data-rm>Xóa ảnh</button>`}<button data-x>Đóng</button></div>`);
+  put(box, html`<img src="${photoUrl(p.path)}" alt="Ảnh ${i + 1} trên ${n}"><div class="lbar"><button data-go="-1" aria-label="Ảnh trước">‹</button><span>${i + 1} / ${n}</span><button data-go="1" aria-label="Ảnh sau">›</button>${n > 1 && html`<button data-cover>Đặt làm bìa</button>`}${canDelete(p) && html`<button data-rm>Xóa ảnh</button>`}<button data-x>Đóng</button></div>`);
   const go = d => showPhoto(memId, i + d);
   box.onclick = async e => {
     const b = e.target.closest('button');
     if (e.target === box || b?.matches('[data-x]')) box.close();
     else if (b?.dataset.go) go(+b.dataset.go);
+    else if (b?.matches('[data-cover]')) try { await save('memories', { id: memId, cover: p.path }); render(); toast('Đã đặt làm bìa kỷ niệm.'); } catch (err) { say(err); }
     else if (b?.matches('[data-rm]') && confirm('Xóa ảnh này?')) try { await remove('photos', p.id); render(); showPhoto(memId, i); } catch (err) { say(err); }
   };
   box.onkeydown = e => { if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); };
@@ -315,19 +396,20 @@ const acts = {
     const p = k.get(id), s = k.spouses(p), f = p.gender === 'f';
     editPerson({}, { [f ? 'mother_id' : 'father_id']: p.id, ...(s.length === 1 && { [f ? 'father_id' : 'mother_id']: s[0].id }) });
   },
+  look: editLook,
   memory: id => editMemory(db.memories.find(m => m.id === id)),
   'del-person': id => confirmDel(k.get(id).name, 'Tiểu sử và ảnh chân dung sẽ mất, con cái vẫn còn nhưng không nối với người này nữa.', async () => { await remove('people', id); location.hash = '#/moi-nguoi'; }),
   'del-memory': id => confirmDel('kỷ niệm này', 'Câu chuyện và tất cả ảnh bên trong sẽ mất.', async () => { await remove('memories', id); location.hash = '#/ky-niem'; }),
   menu: () => {
     put(dlg, html`<div class="menu"><header><h2>${db.me.name}</h2><button class="x" data-close aria-label="Đóng">×</button></header>
       ${db.code && html`<p>Mã gia đình để mời người thân:<br><code>${db.code}</code></p>`}
-      <button class="btn soft" data-act="backup">Tải bản sao lưu</button>${!isDemo && html`<button class="btn soft" data-act="logout">Đăng xuất</button>`}</div>`);
+      ${db.me.is_admin && html`<button class="btn soft" data-act="look">Đổi ảnh bìa, giao diện</button>`}<button class="btn soft" data-act="backup">Tải bản sao lưu</button>${!isDemo && html`<button class="btn soft" data-act="logout">Đăng xuất</button>`}</div>`);
     dlg.showModal();
   },
   // ponytail: sao lưu chữ và danh sách ảnh, không gồm file ảnh; tải ảnh hàng loạt thì dùng Supabase Storage
   backup: () => {
-    const { people, memories, photos } = db, a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ people, memories, photos }, null, 2)], { type: 'application/json' }));
+    const { people, memories, photos, settings } = db, a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ people, memories, photos, settings }, null, 2)], { type: 'application/json' }));
     a.download = `gia-dinh-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -341,7 +423,13 @@ document.addEventListener('click', async e => {
   if (b.dataset.photo) return showPhoto(b.dataset.mem, +b.dataset.photo);
   try { await acts[b.dataset.act](b.dataset.id); } catch (err) { say(err); }
 });
+for (const t of ['dragover', 'drop']) document.addEventListener(t, e => {
+  if (!e.dataTransfer?.types.includes('Files') || e.target.matches?.('dialog input[type=file]')) return;
+  e.preventDefault(); // thả trượt ra ngoài ô cũng không làm trình duyệt rời trang
+  if (t === 'drop' && e.target.closest?.('.drop')) sortPhotos(e.dataTransfer.files);
+});
 document.addEventListener('change', async e => {
+  if ('drop' in e.target.dataset) { const fs = [...e.target.files]; e.target.value = ''; return fs.length && sortPhotos(fs); }
   const id = e.target.dataset.add;
   if (!id) return;
   const files = [...e.target.files], ok = await addPhotos(id, files);

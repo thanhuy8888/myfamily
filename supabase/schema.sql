@@ -12,6 +12,11 @@ create table public.family_code (
   code text not null default substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)
 );
 insert into public.family_code default values;
+create table public.settings (
+  only_row boolean primary key default true check (only_row),
+  theme text not null default '', cover text, background text
+);
+insert into public.settings default values;
 
 create table public.people (
   id uuid primary key default gen_random_uuid(),
@@ -29,7 +34,7 @@ create table public.people (
 create table public.memories (
   id uuid primary key default gen_random_uuid(),
   title text not null check (length(title) between 1 and 200),
-  date text, place text, story text check (length(story) <= 50000),
+  cover text, date text, place text, story text check (length(story) <= 50000),
   people uuid[] not null default '{}',
   created_by uuid default auth.uid() references auth.users on delete set null,
   created_at timestamptz not null default now()
@@ -63,23 +68,27 @@ end $$;
 
 alter table public.members enable row level security;
 alter table public.family_code enable row level security;
+alter table public.settings enable row level security;
 alter table public.people enable row level security;
 alter table public.memories enable row level security;
 alter table public.photos enable row level security;
 
-revoke all on public.members, public.family_code, public.people, public.memories, public.photos from anon, authenticated;
+revoke all on public.members, public.family_code, public.settings, public.people, public.memories, public.photos from anon, authenticated;
 revoke execute on function public.is_member(), public.is_admin(), public.join_family(text, text) from public, anon;
 grant execute on function public.is_member(), public.is_admin(), public.join_family(text, text) to authenticated;
 
-grant select on public.members, public.family_code to authenticated;
+grant select on public.members, public.family_code, public.settings to authenticated;
+grant update (theme, cover, background) on public.settings to authenticated;
 grant select, insert, delete on public.people, public.memories, public.photos to authenticated;
 -- Chỉ cho sửa các cột nội dung, không cho đổi created_by
 grant update (name, nickname, gender, birth, death, death_lunar, deceased, hometown, job, bio, avatar, father_id, mother_id, spouse_id)
   on public.people to authenticated;
-grant update (title, date, place, story, people) on public.memories to authenticated;
+grant update (title, cover, date, place, story, people) on public.memories to authenticated;
 
 create policy "xem" on public.members for select to authenticated using (public.is_member());
 create policy "xem" on public.family_code for select to authenticated using (public.is_admin());
+create policy "xem" on public.settings for select to authenticated using (public.is_member());
+create policy "sửa" on public.settings for update to authenticated using (public.is_admin()) with check (public.is_admin());
 
 create policy "xem" on public.people for select to authenticated using (public.is_member());
 create policy "thêm" on public.people for insert to authenticated with check (public.is_member() and created_by = auth.uid());
