@@ -20,7 +20,12 @@ Khi `config.js` còn trống, app chạy **chế độ xem thử** với một g
 5. Đưa lên [vercel.com](https://vercel.com): **Add New → Project**, chọn repo này, bấm **Deploy** (không cần chỉnh gì).
 6. Mở trang, nhập **mật khẩu quản trị**. Bấm nút tròn góc phải → **Đổi mật khẩu** để đặt câu dễ nhớ, rồi gửi link và **mật khẩu gia đình** cho mọi người.
 
-Trên điện thoại: mở trang, chọn **Chia sẻ → Thêm vào màn hình chính** để dùng như một app.
+## Cài lên điện thoại
+
+- **Android**: mở trang bằng Chrome, bấm **Cài**. Hoặc tải `gia-dinh.apk` ngay trong trang.
+- **iPhone**: mở bằng Safari, **Chia sẻ → Thêm vào MH chính**.
+
+APK chỉ là vỏ mở trang web, nên sửa web là app mới theo. Chỉ dựng lại APK khi đổi địa chỉ web, tên hoặc biểu tượng: xem `android/build.sh`. Khóa ký phải giữ riêng, không đưa vào repo này.
 
 ## Ai làm được gì
 

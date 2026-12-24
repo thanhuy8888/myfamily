@@ -1,5 +1,5 @@
 import config from './config.js';
-import { db, isDemo, init, refresh, save, saveSettings, remove, upload, dropFiles, photoUrl, canDelete, enter, savePasswords, logout } from './store.js';
+import { db, isDemo, init, sync, save, saveSettings, remove, upload, dropFiles, photoUrl, canDelete, enter, savePasswords, logout } from './store.js';
 import { parseDate, fmtDate, parseLunar, upcoming, isDead, anniversary, plain, kinship, layout, CARD } from './lib.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -83,9 +83,12 @@ function bannerMotion() {
 
 // ---------- Màu giao diện và ảnh nền ----------
 const THEMES = [['', 'Cam đào'], ['bien', 'Biển'], ['la', 'Vườn'], ['tet', 'Tết']];
+const SIZES = [['100', 'Vừa'], ['115', 'Lớn'], ['130', 'Rất lớn']];
+const mine = k => localStorage.getItem(k); // lựa chọn riêng của máy này: mau, chu, an-cai
 function dress() {
   const r = document.documentElement, bg = photoUrl(db.settings.background || '');
-  r.dataset.theme = db.settings.theme || '';
+  r.dataset.theme = mine('mau') ?? (db.settings.theme || '');
+  r.style.fontSize = `${mine('chu') || 100}%`;
   r.classList.toggle('photo', !!bg);
   r.style.setProperty('--photo', bg ? `url("${bg.replace(/["\\\n]/g, encodeURIComponent)}")` : 'none');
   $('meta[name=theme-color]').content = getComputedStyle(r).getPropertyValue('--bg').trim();
@@ -103,7 +106,7 @@ const pages = {
         <button class="btn" data-act="person">Thêm người thân</button></div>`}
     </section>
     <label class="drop"><input type="file" accept="image/*" multiple data-drop><b>Nạp ảnh lên đây</b><span>Chọn ảnh từ máy<i> hoặc kéo thả vào ô này</i>, rồi xếp vào một kỷ niệm.</span></label>
-    ${rest.length > 0 && html`<section><h2>Sắp tới</h2><ol class="soon">${rest.slice(0, 6).map(e => html`<li><a href="#/nguoi/${e.p.id}">${avatar(e.p)}<span><b>${evText(e)}</b><small>${evDate(e)}</small></span><i>${when(e.inDays)}</i></a></li>`)}</ol></section>`}
+    ${installCard()}${rest.length > 0 && html`<section><h2>Sắp tới</h2><ol class="soon">${rest.slice(0, 6).map(e => html`<li><a href="#/nguoi/${e.p.id}">${avatar(e.p)}<span><b>${evText(e)}</b><small>${evDate(e)}</small></span><i>${when(e.inDays)}</i></a></li>`)}</ol></section>`}
     <section><div class="head"><h2>Kỷ niệm gần đây</h2><button class="btn soft" data-act="memory">Thêm kỷ niệm</button></div>
       ${mem.length ? html`<div class="mems lead">${mem.slice(0, 5).map(memCard)}</div>` : html`<p class="empty">Chưa có kỷ niệm nào. Bắt đầu từ chuyến đi gần nhất của cả nhà nhé.</p>`}</section>`;
   },
@@ -143,7 +146,7 @@ const pages = {
     const mem = newest().filter(m => m.people?.includes(p.id)), g = k.generation(p);
     return html`<article>
     <header class="who ${tone(g)}">${avatar(p, g)}<div><p>Đời thứ ${g}</p><h1>${p.name}</h1>${p.nickname && html`<p>Cả nhà gọi là ${p.nickname}</p>`}</div></header>
-    <div class="acts"><a class="btn soft" href="#/pha-he/${p.id}">Xem con cháu trên cây</a><button class="btn soft" data-act="person" data-id="${p.id}">Sửa thông tin</button><button class="btn soft" data-act="child" data-id="${p.id}">Thêm con</button>${canDelete(p) && html`<button class="btn soft danger" data-act="del-person" data-id="${p.id}">Xóa</button>`}</div>
+    <div class="acts"><a class="btn soft" href="#/pha-he/${p.id}">Xem con cháu trên cây</a><button class="btn soft" data-act="person" data-id="${p.id}">Sửa thông tin</button><button class="btn soft" data-act="child" data-id="${p.id}">Thêm con</button>${canShare && html`<button class="btn soft" data-act="share" data-title="${p.name}">Chia sẻ</button>`}${canDelete(p) && html`<button class="btn soft danger" data-act="del-person" data-id="${p.id}">Xóa</button>`}</div>
     <div class="cols"><div class="bio"><h2>Tiểu sử</h2>${p.bio ? paras(p.bio) : html`<p class="empty left">Chưa ai viết về ${call(p)}. Bạn nhớ điều gì thì kể ở đây nhé.</p><button class="btn" data-act="person" data-id="${p.id}">Viết tiểu sử</button>`}</div>
     <aside>${facts.length > 0 && html`<dl>${facts.map(([a, b]) => html`<div><dt>${a}</dt><dd>${b}</dd></div>`)}</dl>`}
       ${rel.map(([t, ps]) => html`<h2>${t}</h2><div class="chips">${ps.map(chip)}</div>`)}</aside></div>
@@ -159,7 +162,7 @@ const pages = {
     const ps = photosOf(m), who = (m.people || []).map(k.get).filter(Boolean);
     return html`<article>
     <header class="trip"><div class="pic">${cover(m)}</div><div><h1>${m.title}</h1><p>${[m.place, fmtDate(m.date)].filter(Boolean).join(', ')}</p></div></header>
-    <div class="acts"><label class="btn">Thêm ảnh<input type="file" accept="image/*" multiple hidden data-add="${m.id}"></label><button class="btn soft" data-act="memory" data-id="${m.id}">Sửa</button>${canDelete(m) && html`<button class="btn soft danger" data-act="del-memory" data-id="${m.id}">Xóa</button>`}</div>
+    <div class="acts"><label class="btn">Thêm ảnh<input type="file" accept="image/*" multiple hidden data-add="${m.id}"></label><button class="btn soft" data-act="memory" data-id="${m.id}">Sửa</button>${canShare && html`<button class="btn soft" data-act="share" data-title="${m.title}">Chia sẻ</button>`}${canDelete(m) && html`<button class="btn soft danger" data-act="del-memory" data-id="${m.id}">Xóa</button>`}</div>
     <div class="cols"><div class="bio">${paras(m.story)}</div>${who.length > 0 && html`<aside><h2>Có mặt</h2><div class="chips">${who.map(chip)}</div></aside>`}</div>
     ${ps.length > 0 && html`<div class="photos">${ps.map((p, i) => html`<button data-photo="${i}" data-mem="${m.id}" aria-label="Mở ảnh ${i + 1}"><img src="${photoUrl(p.path)}" alt="Ảnh ${i + 1}, ${m.title}" loading="lazy"></button>`)}</div>`}</article>`;
   },
@@ -179,14 +182,24 @@ function render() {
   k = kinship(db.people);
   const [page = '', id] = location.hash.replace(/^#\/?/, '').split('/'), tab = page === 'nguoi' ? 'moi-nguoi' : page;
   put($('#bar'), html`<a class="brand" href="#/"><img src="icon.svg?v=2" alt="" width="34" height="34">${config.familyName}</a>
-    <nav aria-label="Chính">${TABS.map(([h, t]) => html`<a href="#/${h}" ${h === tab && html`aria-current="page"`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[h]}"/></svg>${t}</a>`)}</nav>
-    <button class="me" data-act="menu" aria-label="Tài khoản và sao lưu">${db.me.name.slice(0, 1).toUpperCase()}</button>`);
+    ${id && page !== 'pha-he' && html`<button class="back" data-act="back" aria-label="Quay lại">‹</button>`}
+    <nav aria-label="Chính">${TABS.map(([h, t], i) => html`${i === 2 && html`<button class="plus" data-act="add" aria-label="Thêm ảnh, kỷ niệm hoặc người thân"><span>+</span></button>`}<a href="#/${h}" ${h === tab && html`aria-current="page"`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[h]}"/></svg>${t}</a>`)}</nav>
+    <button class="me" data-act="menu" aria-label="Cài đặt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9M16 4.500v5M8 14.500v5"/></svg></button>`);
   document.body.className = page === 'pha-he' ? 'full' : '';
   put(view, html`${isDemo && page === '' && html`<p class="note">Bạn đang xem thử với một gia đình mẫu. Dữ liệu thêm vào chỉ nằm trên máy này; làm theo README để kết nối và dùng thật.</p>`}${Object.hasOwn(pages, page) ? pages[page](id) : lost}`);
   if (page === 'pha-he') treeMotion();
   if (page === '') bannerMotion();
 }
-addEventListener('hashchange', () => { dlg.close(); box.close(); render(); scrollTo(0, 0); view.focus({ preventScroll: true }); });
+// Nhớ chỗ đang cuộn của từng trang, để bấm quay lại là về đúng chỗ cũ
+history.scrollRestoration = 'manual';
+let scrolled;
+addEventListener('scroll', () => { clearTimeout(scrolled); scrolled = setTimeout(() => history.replaceState({ y: scrollY }, ''), 80); }, { passive: true });
+addEventListener('hashchange', () => {
+  clearTimeout(scrolled);
+  dlg.close(); box.close();
+  if (location.hash.startsWith('#/vao/')) return start().catch(say);
+  render(); scrollTo(0, history.state?.y || 0); view.focus({ preventScroll: true });
+});
 
 // ---------- Kéo, chụm hai ngón, lăn chuột trên cây ----------
 function treeMotion() {
@@ -242,13 +255,15 @@ function treeMotion() {
 // ---------- Biểu mẫu ----------
 const field = (label, name, val, attrs = '', hint) => html`<label>${label}<input name="${name}" value="${val}" ${new Raw(attrs)}>${hint && html`<small>${hint}</small>`}</label>`;
 function form(title, body, onsave, button = 'Lưu') {
+  dlg.dirty = false;
   put(dlg, html`<form method="dialog"><header><h2>${title}</h2><button type="button" class="x" data-close aria-label="Đóng">×</button></header>${body}<footer><button type="button" class="btn soft" data-close>Hủy</button><button class="btn">${button}</button></footer></form>`);
+  $('form', dlg).oninput = () => { dlg.dirty = true; };
   $('form', dlg).onsubmit = async e => {
     e.preventDefault();
     const f = e.target, go = $('footer .btn:last-child', f);
     if (go.disabled) return;
     go.disabled = true; go.textContent = 'Đang lưu…';
-    try { await onsave(new FormData(f), f); dlg.close(); } catch (err) { say(err); }
+    try { await onsave(new FormData(f), f); dlg.dirty = false; dlg.close(); } catch (err) { say(err); }
     go.disabled = false; go.textContent = button;
   };
   if (!dlg.open) dlg.showModal();
@@ -389,7 +404,49 @@ function showPhoto(memId, i) {
   if (!box.open) box.showModal();
 }
 
+// ---------- Cài lên điện thoại, chia sẻ, mời người thân ----------
+const ua = navigator.userAgent, inApp = !!window.GiaDinhApp, isAndroid = /android/i.test(ua), isIOS = /iphone|ipad|ipod/i.test(ua);
+const inChat = /zalo|fban|fbav|messenger/i.test(ua); // trình duyệt nằm trong Zalo, Facebook thì không cài được
+const installed = () => inApp || navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+const canShare = inApp || !!navigator.share;
+let ask; // lời mời cài của Chrome
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; });
+addEventListener('appinstalled', () => { ask = null; localStorage.setItem('an-cai', 1); $('.install')?.remove(); toast('Đã cài. Mở từ màn hình chính nhé.'); });
+const installCard = () => !installed() && (isAndroid || isIOS) && !mine('an-cai') && html`<section class="install"><img src="icon.svg?v=2" alt="" width="52" height="52"><div><b>Cài lên điện thoại</b><small>Chạm một cái là mở, không cần tìm link.</small></div><button class="btn" data-act="install">Cài</button><button class="x" data-act="no-install" aria-label="Ẩn lời mời cài">×</button></section>`;
+const send = (title, text, url) => inApp ? window.GiaDinhApp.share(`${text}\n${url}`) : navigator.share({ title, text, url }).catch(e => { if (e.name !== 'AbortError') throw e; });
+const site = () => location.origin + location.pathname;
+function closeSheet() {
+  if (dlg.dirty && !confirm('Bỏ những gì vừa nhập?')) return;
+  dlg.dirty = false;
+  dlg.close();
+}
+dlg.addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
+dlg.addEventListener('click', e => { if (e.target === dlg) closeSheet(); }); // chạm ra ngoài để đóng
+// Nút Back của app Android gọi hàm này: đóng hộp đang mở trước, rồi mới lùi trang
+window.goBack = () => { if (box.open) box.close(); else if (dlg.open) closeSheet(); else if (location.hash.length > 2) history.back(); else return false; return true; };
+const sheet = (title, body) => { dlg.dirty = false; put(dlg, html`<div class="menu"><header><h2>${title}</h2><button class="x" data-close aria-label="Đóng">×</button></header>${body}</div>`); if (!dlg.open) dlg.showModal(); };
+const radios = (name, list, cur) => html`<div class="tags">${list.map(([v, t, sw]) => html`<label><input type="radio" name="${name}" value="${v}" ${v === cur && 'checked'}><span ${sw && html`class="sw" data-theme="${v}"`}>${t}</span></label>`)}</div>`;
+
 const acts = {
+  back: () => { if (history.length > 1) history.back(); else location.hash = '#/'; },
+  add: () => sheet('Thêm vào nhà', html`<div class="big">
+    <label><input type="file" accept="image/*" multiple data-drop><b>Nạp ảnh</b><small>Chọn nhiều ảnh một lúc</small></label>
+    <button data-act="memory"><b>Viết kỷ niệm</b><small>Chuyến đi, ngày lễ, chuyện vui</small></button>
+    <button data-act="person"><b>Thêm người thân</b><small>Vào phả hệ, kèm tiểu sử</small></button></div>`),
+  share: (_, b) => send(b.dataset.title, `${b.dataset.title}, trên trang ${config.familyName}`, location.href),
+  invite: () => {
+    const url = `${site()}#/vao/${encodeURIComponent(db.codes.code)}`, text = `Mời vào trang ${config.familyName}. Chạm vào link là vào được ngay. Nếu trang hỏi mật khẩu, nhập: ${db.codes.code}`;
+    if (canShare) return send(config.familyName, text, url);
+    return navigator.clipboard.writeText(`${text}\n${url}`).then(() => toast('Đã chép lời mời. Dán vào Zalo để gửi.'));
+  },
+  'no-install': () => { localStorage.setItem('an-cai', 1); $('.install').remove(); },
+  install: async () => {
+    if (ask) { const a = ask; ask = null; a.prompt(); if ((await a.userChoice).outcome === 'accepted') return; }
+    sheet('Cài lên điện thoại', inChat ? html`<p>Bạn đang mở trong Zalo hoặc Facebook, ở đây không cài được.</p><ol><li>Bấm nút <b>⋯</b> hoặc <b>⋮</b> ở góc màn hình.</li><li>Chọn <b>Mở bằng trình duyệt</b>.</li><li>Bấm <b>Cài</b> lần nữa.</li></ol>`
+      : isIOS ? html`<ol><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) của Safari.</li><li>Kéo xuống, chọn <b>Thêm vào MH chính</b>.</li><li>Bấm <b>Thêm</b>.</li></ol>`
+      : html`<p><b>Cách nhanh nhất:</b> trong Chrome, bấm <b>⋮</b> ở góc phải trên, chọn <b>Thêm vào màn hình chính</b> rồi <b>Cài đặt</b>.</p>
+        ${config.apk && html`<p><b>Hoặc cài bằng tệp APK.</b> Mở tệp vừa tải, nếu máy hỏi thì cho phép cài từ nguồn này.</p><a class="btn" href="${config.apk}" download>Tải tệp APK cho Android</a>`}`);
+  },
   person: id => editPerson(k.get(id)),
   child: id => {
     const p = k.get(id), s = k.spouses(p), f = p.gender === 'f';
@@ -403,12 +460,15 @@ const acts = {
   memory: id => editMemory(db.memories.find(m => m.id === id)),
   'del-person': id => confirmDel(k.get(id).name, 'Tiểu sử và ảnh chân dung sẽ mất, con cái vẫn còn nhưng không nối với người này nữa.', async () => { await remove('people', id); location.hash = '#/moi-nguoi'; }),
   'del-memory': id => confirmDel('kỷ niệm này', 'Câu chuyện và tất cả ảnh bên trong sẽ mất.', async () => { await remove('memories', id); location.hash = '#/ky-niem'; }),
-  menu: () => {
-    put(dlg, html`<div class="menu"><header><h2>${db.me.name}</h2><button class="x" data-close aria-label="Đóng">×</button></header>
-      ${db.codes && html`<p>Mật khẩu gia đình, gửi cho người thân:<br><code>${db.codes.code}</code></p><button class="btn soft" data-act="codes">Đổi mật khẩu</button>`}
-      ${db.me.is_admin && html`<button class="btn soft" data-act="look">Đổi ảnh bìa, giao diện</button>`}<button class="btn soft" data-act="backup">Tải bản sao lưu</button>${!isDemo && html`<button class="btn soft" data-act="logout">Thoát trên máy này</button>`}</div>`);
-    dlg.showModal();
-  },
+  menu: () => sheet('Cài đặt', html`
+    <fieldset><legend>Màu trên máy này</legend>${radios('mau', [['nha', 'Theo gia đình'], ...THEMES.map(t => [...t, 1]), ['dem', 'Ban đêm', 1]], mine('mau') ?? 'nha')}</fieldset>
+    <fieldset><legend>Cỡ chữ</legend>${radios('chu', SIZES, mine('chu') || '100')}</fieldset>
+    ${!installed() && html`<button class="btn" data-act="install">Cài lên điện thoại</button>`}
+    ${db.codes && html`<fieldset class="own"><legend>Dành cho quản trị</legend><p>Mật khẩu gia đình: <code>${db.codes.code}</code></p>
+      <button class="btn" data-act="invite">Mời người thân qua Zalo</button><button class="btn soft" data-act="codes">Đổi mật khẩu</button></fieldset>`}
+    ${db.me.is_admin && html`<button class="btn soft" data-act="look">Đổi ảnh bìa, màu của cả nhà</button>`}
+    ${!inApp && html`<button class="btn soft" data-act="backup">Tải bản sao lưu</button>`}
+    ${!isDemo && html`<button class="btn soft" data-act="logout">Thoát trên máy này</button>`}`),
   // ponytail: sao lưu chữ và danh sách ảnh, không gồm file ảnh; tải ảnh hàng loạt thì dùng Supabase Storage
   backup: () => {
     const { people, memories, photos, settings } = db, a = document.createElement('a');
@@ -422,9 +482,9 @@ const acts = {
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act],[data-close],[data-photo]');
   if (!b) return;
-  if ('close' in b.dataset) return dlg.close();
+  if ('close' in b.dataset) return closeSheet();
   if (b.dataset.photo) return showPhoto(b.dataset.mem, +b.dataset.photo);
-  try { await acts[b.dataset.act](b.dataset.id); } catch (err) { say(err); }
+  try { await acts[b.dataset.act](b.dataset.id, b); } catch (err) { say(err); }
 });
 for (const t of ['dragover', 'drop']) document.addEventListener(t, e => {
   if (!e.dataTransfer?.types.includes('Files') || e.target.matches?.('dialog input[type=file]')) return;
@@ -432,6 +492,10 @@ for (const t of ['dragover', 'drop']) document.addEventListener(t, e => {
   if (t === 'drop' && e.target.closest?.('.drop')) sortPhotos(e.dataTransfer.files);
 });
 document.addEventListener('change', async e => {
+  if (['mau', 'chu'].includes(e.target.name)) {
+    if (e.target.value === 'nha') localStorage.removeItem('mau'); else localStorage.setItem(e.target.name, e.target.value);
+    return dress();
+  }
   if ('drop' in e.target.dataset) { const fs = [...e.target.files]; e.target.value = ''; return fs.length && sortPhotos(fs); }
   const id = e.target.dataset.add;
   if (!id) return;
@@ -466,15 +530,34 @@ function gate() {
   };
 }
 async function start() {
-  const state = await init();
-  if (state === 'ready') render(); else gate();
+  dress();
+  // Link mời #/vao/<mật khẩu>: vào thẳng, rồi xóa mật khẩu khỏi thanh địa chỉ
+  const link = location.hash.match(/^#\/vao\/(.+)/);
+  if (link) history.replaceState(null, '', '#/');
+  let state = await init();
+  if (state === 'locked' && link) {
+    let pass = ''; try { pass = decodeURIComponent(link[1]); } catch { /* link bị cắt cụt */ }
+    if (pass && await enter(pass) === 'ok') state = await init();
+    else { gate(); $('.bad').textContent = 'Link mời đã cũ. Bạn hỏi lại mật khẩu mới nhé.'; return; }
+  }
+  if (state === 'locked') return gate();
+  render();
+  if (state === 'cached') await update();
+}
+async function update() {
+  if (!navigator.onLine) return toast('Đang không có mạng, bạn xem bản đã lưu nhé.');
+  try {
+    const r = await sync();
+    if (r === 'locked') gate();
+    else if (r === 'changed' && !dlg.open && !box.open) render();
+  } catch (e) { console.warn(e); toast('Chưa lấy được dữ liệu mới, đang xem bản đã lưu.'); }
 }
 document.title = config.familyName;
-start().catch(e => { say(e); put(view, html`<p class="empty">Chưa mở được dữ liệu. Kiểm tra mạng rồi tải lại trang.</p>`); });
-// Quay lại app sau hơn 5 phút thì lấy dữ liệu mới của người khác
+start().catch(e => { say(e); put(view, html`<p class="empty">Chưa mở được dữ liệu. Kiểm tra mạng rồi thử lại.</p><p class="center"><button class="btn" onclick="location.reload()">Thử lại</button></p>`); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
+// Quay lại app sau hơn 1 phút thì lấy dữ liệu mới của người khác
 let seen = Date.now();
-document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { seen = Date.now(); return; }
-  if (isDemo || !db.me || Date.now() - seen < 3e5 || dlg.open || box.open) return;
-  try { await refresh(); if (!dlg.open && !box.open) render(); } catch (e) { say(e); }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) seen = Date.now();
+  else if (!isDemo && db.me && Date.now() - seen > 6e4 && !dlg.open && !box.open) update();
 });
